@@ -282,6 +282,10 @@ function goede_hosting_contact_handle() {
 	if ( ! $valid || $age < GOEDE_HOSTING_CONTACT_MIN_SECONDS ) {
 		goede_hosting_contact_fail( $post_id, $values, array(), 'snel' );
 	}
+	// CAPTCHA (when switched on in Inzendingen > Instellingen), checked with the provider.
+	if ( ! goede_hosting_captcha_passes() ) {
+		goede_hosting_contact_fail( $post_id, $values, array(), 'captcha' );
+	}
 
 	// Conditional logic, evaluated here again: hidden fields are not required and
 	// their answers are dropped, whatever the browser sent.
@@ -317,6 +321,12 @@ function goede_hosting_contact_handle() {
 			$texts[ $name ] = goede_hosting_form_value_text( $field, $values[ $name ] );
 		}
 	}
+	// Block lists and Akismet: the normal confirmation, but nothing is stored or sent.
+	if ( goede_hosting_spam_is_blocked( $texts, array_intersect_key( $fields, $texts ) ) ) {
+		goede_hosting_spam_count();
+		goede_hosting_contact_redirect( $post_id, 'verzonden', '1' );
+	}
+
 	$files = goede_hosting_form_store_uploads( $uploads['pending'] );
 	foreach ( $files as $name => $file ) {
 		$texts[ $name ] = $file['name'];
@@ -358,9 +368,26 @@ function goede_hosting_contact_handle() {
 		goede_hosting_form_delete_files( $files );
 	}
 
-	$sent = $over_limit ? false : goede_hosting_contact_send_mail( $texts, $shown, $recipient, $entry_id, $source );
+	$sent_to = $over_limit ? array() : goede_hosting_form_send_notifications(
+		array(
+			'values'    => $texts,
+			'fields'    => $shown,
+			'form_id'   => $form_id,
+			'source'    => $source,
+			'entry_id'  => $entry_id,
+			'recipient' => $recipient,
+		)
+	);
+	$sent    = (bool) $sent_to;
 	if ( $entry_id ) {
 		update_post_meta( $entry_id, '_gh_mail_verzonden', $sent ? '1' : '0' );
+		if ( $sent_to ) {
+			// The addresses the mail really went to (the form's notifications).
+			update_post_meta( $entry_id, '_gh_ontvanger', implode( ', ', $sent_to ) );
+		}
+		if ( ! $over_limit ) {
+			goede_hosting_form_queue_webhook( $entry_id, $form_id );
+		}
 	}
 
 	if ( ! $entry_id && ! $sent ) {
@@ -368,6 +395,20 @@ function goede_hosting_contact_handle() {
 	}
 
 	do_action( 'goede_hosting_contact_submitted', $entry_id, $texts, $sent, $form_id );
+
+	// Confirmation of a form post: a page or an external URL (set by an administrator).
+	$confirmation = goede_hosting_form_confirmation_url( $form_id );
+	if ( '' !== $confirmation ) {
+		$host = (string) wp_parse_url( $confirmation, PHP_URL_HOST );
+		add_filter(
+			'allowed_redirect_hosts',
+			function ( $hosts ) use ( $host ) {
+				return array_merge( $hosts, array( $host ) );
+			}
+		);
+		wp_safe_redirect( $confirmation );
+		exit;
+	}
 	goede_hosting_contact_redirect( $post_id, 'verzonden', '1' );
 }
 add_action( 'admin_post_goedehosting_contact', 'goede_hosting_contact_handle' );

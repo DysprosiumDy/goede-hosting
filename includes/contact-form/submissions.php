@@ -330,6 +330,10 @@ function goede_hosting_inzending_detail_box( $post ) {
 	$rows[ __( 'Mail verzonden', 'goede-hosting' ) ]  = ( $mailed ? esc_html__( 'Ja', 'goede-hosting' ) : esc_html__( 'Nee', 'goede-hosting' ) ) . ( '' !== $to ? ' <span class="description">(' . esc_html( $to ) . ')</span>' : '' )
 		. ( $limit ? '<br><span class="description">' . esc_html__( 'Niet gemaild: het formulier had dat uur al veel berichten ontvangen (bescherming tegen misbruik). Het bericht is wel bewaard.', 'goede-hosting' ) . '</span>' : '' );
 	$rows[ __( 'Verstuurd vanaf', 'goede-hosting' ) ] = '' !== $page ? '<a href="' . esc_url( $page ) . '">' . esc_html( $page ) . '</a>' : '';
+	$webhook = goede_hosting_inzending_meta( $post->ID, 'webhook' );
+	if ( '' !== $webhook ) {
+		$rows[ __( 'Webhook', 'goede-hosting' ) ] = esc_html( $webhook );
+	}
 
 	echo '<table class="form-table goede-hosting-inzending" role="presentation"><tbody>';
 	foreach ( $rows as $label => $html ) {
@@ -447,7 +451,7 @@ function goede_hosting_contact_settings_page() {
 	}
 	$fallback = function_exists( 'goede_hosting_company' ) && '' !== goede_hosting_company( 'email' ) ? goede_hosting_company( 'email' ) : (string) get_option( 'admin_email' );
 
-	echo '<div class="wrap"><h1>' . esc_html__( 'Instellingen contactformulier', 'goede-hosting' ) . '</h1>';
+	echo '<div class="wrap"><h1>' . esc_html__( 'Instellingen formulieren', 'goede-hosting' ) . '</h1>';
 	echo '<form method="post" action="options.php">';
 	settings_fields( 'goede_hosting_contact' );
 	echo '<table class="form-table" role="presentation">';
@@ -466,6 +470,7 @@ function goede_hosting_contact_settings_page() {
 		esc_html__( 'Oudere inzendingen worden elke dag automatisch verwijderd. 0 = nooit verwijderen. Houd dit gelijk aan de termijn in de privacyverklaring.', 'goede-hosting' )
 	);
 	echo '</table>';
+	goede_hosting_spam_settings_fields();
 	submit_button();
 	echo '</form></div>';
 }

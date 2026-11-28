@@ -9,6 +9,12 @@
   - Form settings: button text, confirmation, recipient (administrators only).
   - File uploads: per-field types within a safe list, real content check, stored only for valid submissions under random names in a protected folder, downloadable by administrators only, deleted with the submission.
   - Submissions per form: column and filter "Formulier" in Inzendingen, files linked in the submission.
+  - **Notifications** (administrators): up to five e-mails per form with their own recipients, subject, message and Reply-To; variables `{veld:…}`, `{alle_velden}`, `{formulier}`, `{pagina}`, `{datum}`, `{inzending}`; a recipient `{veld:email}` sends a confirmation to the sender. Without notifications the standard mail goes out as before. Subjects never contain line breaks (no header injection).
+  - **Confirmation**: a message, a page, or (administrators) an external URL.
+  - **Templates**: start a form from "Contact", "Offerte aanvragen", "Terugbelverzoek" or "Afspraak maken" (filter `goede_hosting_form_templates`).
+  - **Webhooks** (administrators): per form an https URL; after each submission the answers go there as JSON, signed with HMAC-SHA256 (`X-GoedeHosting-Signature`), sent in the background with `wp_safe_remote_post()`, one retry, result shown in the submission. The secret is only visible to administrators (box "Webhook"), never in the editor's REST data.
+- **Entries**: read/unread (new ones bold with "Nieuw", "Markeer als ongelezen"), star, notes, views "Ongelezen" and "Met ster", search in the answers, CSV export of the current selection (Excel-friendly, formula injection blocked).
+- **Spam** (Inzendingen > Instellingen): Cloudflare Turnstile or hCaptcha for all forms (checked on the server), Akismet when installed (opt-in), blocked words and e-mail domains (normal confirmation, nothing stored or sent, counted on the settings page).
 - The theme's contact form works as before (same fields filter, template and submissions).
 - Hidden fields always use the value set in the builder (a visitor can't change them).
 

@@ -67,11 +67,16 @@ function goede_hosting_forms_register() {
 	);
 
 	$meta = array(
-		'gh_form_button'    => array( 'sanitize_text_field', 'edit_pages' ),
-		'gh_form_success'   => array( 'sanitize_textarea_field', 'edit_pages' ),
-		// The recipient decides where mail goes: administrators only.
-		'gh_form_recipient' => array( 'sanitize_email', 'manage_options' ),
+		'gh_form_button'        => array( 'sanitize_text_field', 'edit_pages' ),
+		'gh_form_success'       => array( 'sanitize_textarea_field', 'edit_pages' ),
+		// Everything that decides where data goes: administrators only.
+		'gh_form_recipient'     => array( 'sanitize_email', 'manage_options' ),
+		'gh_form_notifications' => array( 'goede_hosting_form_sanitize_notifications', 'manage_options' ),
+		'gh_form_redirect_url'  => array( 'goede_hosting_form_sanitize_redirect_url', 'manage_options' ),
+		'gh_form_webhook_url'   => array( 'goede_hosting_form_sanitize_webhook_url', 'manage_options' ),
 	);
+	// Editors can read these in the editor but not change them (an unchanged
+	// value is skipped on save, so their saves keep working).
 	foreach ( $meta as $key => $def ) {
 		register_post_meta(
 			GOEDE_HOSTING_FORMULIER,
@@ -88,6 +93,20 @@ function goede_hosting_forms_register() {
 			)
 		);
 	}
+	register_post_meta(
+		GOEDE_HOSTING_FORMULIER,
+		'gh_form_redirect_page',
+		array(
+			'type'              => 'integer',
+			'single'            => true,
+			'default'           => 0,
+			'show_in_rest'      => true,
+			'sanitize_callback' => 'absint',
+			'auth_callback'     => function () {
+				return current_user_can( 'edit_pages' );
+			},
+		)
+	);
 
 	$version = GOEDE_HOSTING_VERSION;
 	wp_register_style( 'goede-hosting-forms', GOEDE_HOSTING_URL . 'assets/css/forms.css', array(), $version );
@@ -110,6 +129,8 @@ function goede_hosting_forms_register() {
 				'canMail'    => current_user_can( 'manage_options' ),
 				'postType'   => GOEDE_HOSTING_FORMULIER,
 				'newUrl'     => admin_url( 'post-new.php?post_type=' . GOEDE_HOSTING_FORMULIER ),
+				'templates'  => goede_hosting_form_templates(),
+				'tags'       => array( '{veld:naam}', '{alle_velden}', '{formulier}', '{pagina}', '{datum}', '{inzending}' ),
 			)
 		) . ';',
 		'before'
@@ -541,3 +562,76 @@ function goede_hosting_form( $form_id ) {
 	wp_enqueue_script( 'goede-hosting-forms' );
 	return goede_hosting_render_template( 'form.php', $data );
 }
+
+/**
+ * Sanitises the redirect URL after sending (http/https only).
+ *
+ * @param mixed $value Raw value.
+ * @return string
+ */
+function goede_hosting_form_sanitize_redirect_url( $value ) {
+	return esc_url_raw( trim( (string) $value ), array( 'https', 'http' ) );
+}
+
+/**
+ * A form with a webhook URL always gets a secret (generated on save). The secret
+ * is not in the REST data at all; administrators see it in the box "Webhook".
+ *
+ * @param WP_Post $post Saved form.
+ */
+function goede_hosting_form_ensure_webhook_secret( $post ) {
+	if ( '' !== (string) get_post_meta( $post->ID, 'gh_form_webhook_url', true ) && '' === (string) get_post_meta( $post->ID, '_gh_form_webhook_secret', true ) ) {
+		update_post_meta( $post->ID, '_gh_form_webhook_secret', wp_generate_password( 40, false, false ) );
+	}
+}
+add_action( 'rest_after_insert_' . GOEDE_HOSTING_FORMULIER, 'goede_hosting_form_ensure_webhook_secret' );
+
+/**
+ * Box "Webhook" (administrators): the signing secret, and a new one on request.
+ *
+ * @param WP_Post $post Form.
+ */
+function goede_hosting_form_webhook_box_register( $post ) {
+	if ( current_user_can( 'manage_options' ) ) {
+		add_meta_box( 'goede-hosting-webhook', __( 'Webhook', 'goede-hosting' ), 'goede_hosting_form_webhook_box', GOEDE_HOSTING_FORMULIER, 'normal', 'low' );
+	}
+	unset( $post );
+}
+add_action( 'add_meta_boxes_' . GOEDE_HOSTING_FORMULIER, 'goede_hosting_form_webhook_box_register' );
+
+/**
+ * The webhook box.
+ *
+ * @param WP_Post $post Form.
+ */
+function goede_hosting_form_webhook_box( $post ) {
+	$url    = (string) get_post_meta( $post->ID, 'gh_form_webhook_url', true );
+	$secret = (string) get_post_meta( $post->ID, '_gh_form_webhook_secret', true );
+	wp_nonce_field( 'goede_hosting_webhook_' . $post->ID, 'gh_webhook_nonce' );
+	echo '<p>' . esc_html__( 'Stel het webhook-adres in bij Formulier in de zijbalk. Elk verzoek is ondertekend: header X-GoedeHosting-Signature = sha256=HMAC-SHA256("<X-GoedeHosting-Timestamp>.<body>", sleutel).', 'goede-hosting' ) . '</p>';
+	if ( '' === $url ) {
+		echo '<p class="description">' . esc_html__( 'Nog geen webhook-adres ingesteld.', 'goede-hosting' ) . '</p>';
+		return;
+	}
+	printf(
+		'<p><label for="gh-webhook-secret"><strong>%1$s</strong></label><br><input type="text" readonly class="large-text code" id="gh-webhook-secret" value="%2$s" onclick="this.select()"></p><p><label><input type="checkbox" name="gh_webhook_new_secret" value="1"> %3$s</label></p>',
+		esc_html__( 'Sleutel', 'goede-hosting' ),
+		esc_attr( '' !== $secret ? $secret : __( '(wordt gemaakt bij opslaan)', 'goede-hosting' ) ),
+		esc_html__( 'Nieuwe sleutel maken bij opslaan (de oude werkt dan niet meer)', 'goede-hosting' )
+	);
+}
+
+/**
+ * Saves the webhook box (nonce + capability).
+ *
+ * @param int $post_id Form ID.
+ */
+function goede_hosting_form_webhook_box_save( $post_id ) {
+	if ( ! isset( $_POST['gh_webhook_nonce'] ) || ! wp_verify_nonce( sanitize_key( wp_unslash( $_POST['gh_webhook_nonce'] ) ), 'goede_hosting_webhook_' . $post_id ) || ! current_user_can( 'manage_options' ) ) {
+		return;
+	}
+	if ( isset( $_POST['gh_webhook_new_secret'] ) || '' === (string) get_post_meta( $post_id, '_gh_form_webhook_secret', true ) ) {
+		update_post_meta( $post_id, '_gh_form_webhook_secret', wp_generate_password( 40, false, false ) );
+	}
+}
+add_action( 'save_post_' . GOEDE_HOSTING_FORMULIER, 'goede_hosting_form_webhook_box_save' );

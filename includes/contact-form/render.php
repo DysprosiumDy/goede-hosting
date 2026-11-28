@@ -210,7 +210,12 @@ function goede_hosting_contact_form_data( $args ) {
 		<label><?php esc_html_e( 'Laat dit veld leeg', 'goede-hosting' ); ?> <input type="text" name="gh_website" value="" tabindex="-1" autocomplete="off"></label>
 	</div>
 	<?php
-	$hidden = (string) ob_get_clean();
+	$hidden  = (string) ob_get_clean();
+	$captcha = goede_hosting_captcha_widget();
+	if ( ! $form_id ) {
+		// The theme's contact form template only prints the hidden fields.
+		$hidden .= $captcha;
+	}
 
 	$id = sanitize_html_class( $args['id'] );
 	if ( $notice ) {
@@ -228,6 +233,7 @@ function goede_hosting_contact_form_data( $args ) {
 		'rows'        => array_values( $groups ),
 		'privacy_url' => goede_hosting_contact_privacy_url(),
 		'form_id'     => $form_id,
+		'captcha'     => $form_id ? $captcha : '',
 	);
 }
 

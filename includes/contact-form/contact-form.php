@@ -171,6 +171,7 @@ function goede_hosting_contact_messages() {
 		'snel'    => __( 'Dat ging wel erg snel. Wacht een paar seconden en verstuur het formulier opnieuw.', 'goede-hosting' ),
 		'limiet'  => __( 'Vanaf jouw verbinding zijn het afgelopen uur al veel berichten verstuurd. Probeer het later opnieuw.', 'goede-hosting' ),
 		'mislukt' => __( 'Je bericht kon niet worden verstuurd. Probeer het later opnieuw.', 'goede-hosting' ),
+		'captcha' => __( 'De controle tegen spam is niet gelukt. Probeer het opnieuw.', 'goede-hosting' ),
 	);
 }
 
@@ -187,7 +188,12 @@ function goede_hosting_contact_retention() {
 require_once __DIR__ . '/fields.php';
 require_once __DIR__ . '/forms.php';
 require_once __DIR__ . '/uploads.php';
+require_once __DIR__ . '/notifications.php';
+require_once __DIR__ . '/spam.php';
+require_once __DIR__ . '/webhooks.php';
+require_once __DIR__ . '/templates.php';
 require_once __DIR__ . '/render.php';
 require_once __DIR__ . '/handler.php';
 require_once __DIR__ . '/submissions.php';
 require_once __DIR__ . '/privacy.php';
+require_once __DIR__ . '/entries.php';

@@ -154,6 +154,10 @@
 			if (submit) {
 				submit.hidden = !last;
 			}
+			var extra = form.querySelector('[data-gh-submit-extra]');
+			if (extra) {
+				extra.hidden = !last;
+			}
 			if (progress) {
 				var visibleSteps = steps.filter(usable);
 				var pos = visibleSteps.indexOf(steps[index]) + 1;

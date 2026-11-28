@@ -85,9 +85,40 @@ All empty until filled in (or set by a content package). Fields: `email`, `phone
   before anything is stored; files are stored only when the whole submission is valid, under random names in
   `uploads/.ht-goedehosting-formulieren` (denied by `.htaccess` and the usual nginx rules), downloadable only by
   administrators from the submission (nonce, always as attachment), and deleted with the submission.
+- Sidebar panel **Sjabloon**: start from Contact, Offerte aanvragen, Terugbelverzoek or Afspraak maken (more: filter
+  `goede_hosting_form_templates`).
+- **After sending**: the confirmation message, a page, or (administrators) an external URL.
+- **Notifications** (panel "Meldingen", administrators): up to five e-mails, each with recipients (addresses, or
+  `{veld:email}` for a confirmation to the sender), subject, message and Reply-To field. Variables: `{veld:<naam>}`,
+  `{alle_velden}` (only filled-in answers), `{formulier}`, `{pagina}`, `{datum}`, `{inzending}`. Without notifications the
+  standard mail goes to the recipient. A confirmation to the sender can carry what the visitor typed (their name, for
+  instance) to any address they enter; the per-IP and site-wide limits keep that from being abused.
+- **Webhook** (panel "Webhook", administrators): an https URL that gets every submission as JSON, sent in the background
+  (WP-Cron) with `wp_safe_remote_post()` (no local or private addresses), one retry after five minutes, result in the
+  submission. Headers `X-GoedeHosting-Event: inzending`, `X-GoedeHosting-Timestamp`, and
+  `X-GoedeHosting-Signature: sha256=<hex>` = HMAC-SHA256 of `<timestamp>.<body>` with the form's secret (box "Webhook"
+  under the form, administrators only; never in the editor's REST data). Body: `event`, `form` (id, title), `entry` (id),
+  `submitted_at`, `page`, `fields` (key: label, value), `files` (key: file name; no contents or links).
 - Submissions land in **Inzendingen** (column and filter "Formulier"); the same spam protection, limits, privacy
   export/erase and retention apply as for the contact form below. More field types: filter
   `goede_hosting_form_field_types`.
+
+## Submissions (Inzendingen)
+- Read / unread: opening one marks it read; new ones are bold with "Nieuw"; row action "Markeer als ongelezen".
+- Star (column ★), notes per submission (box "Notities"), views "Ongelezen" and "Met ster".
+- The search box also searches the answers.
+- **Exporteren (CSV)** exports the current selection (form filter): semicolon-separated UTF-8 with BOM (opens correctly in
+  Excel with Dutch settings); values starting with `=`, `+`, `-`, `@` or a tab get a leading apostrophe (no formulas).
+- Every action checks the right to edit the submission (administrators) and a nonce.
+
+## Spam (Inzendingen > Instellingen)
+Every form has a honeypot, a minimum fill time and per-hour limits. On top of that, optionally:
+- **CAPTCHA**: Cloudflare Turnstile or hCaptcha for all forms (site key + secret key from the provider; the secret is
+  never shown again). Checked on the server; a failed check sends the visitor back with their answers.
+- **Akismet** (when the Akismet plugin is active, opt-in): answers and IP address are checked by Akismet.
+- **Blocked words** and **blocked e-mail domains** (subdomains too).
+Akismet and the block lists give the normal confirmation but store and send nothing; the settings page counts them.
+Mention the CAPTCHA provider and Akismet in the privacy statement before switching them on.
 
 ## Contact form (`contact-form`)
 Block **Goede Hosting Contactformulier** (`goede-hosting/contact-form`: button text, confirmation, optional recipient) or

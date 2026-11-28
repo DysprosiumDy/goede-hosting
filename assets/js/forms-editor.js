@@ -277,29 +277,140 @@
 		save: function () { return null; }
 	});
 
-	// ------------------------------------------------------------------ form settings panel
+	// ------------------------------------------------------------------ form settings panels
 	var Panel = (wp.editor && wp.editor.PluginDocumentSettingPanel) || (wp.editPost && wp.editPost.PluginDocumentSettingPanel);
+
+	function useFormMeta() {
+		var postType = useSelect(function (select) { return select('core/editor').getCurrentPostType(); }, []);
+		var entity = wp.coreData.useEntityProp('postType', cfg.postType, 'meta');
+		var meta = entity[0] || {};
+		return {
+			isForm: postType === cfg.postType,
+			meta: meta,
+			set: function (key, value) {
+				var changes = {};
+				changes[key] = value;
+				entity[1](Object.assign({}, meta, changes));
+			}
+		};
+	}
+
+	function emailFields() {
+		return wp.data.select('core/block-editor').getBlocks().filter(function (b) {
+			return b.name === 'goede-hosting/veld' && b.attributes.type === 'email';
+		}).map(function (b) { return { value: keyOf(b.attributes), label: b.attributes.label || keyOf(b.attributes) }; });
+	}
+
+	function SettingsPanel() {
+		var f = useFormMeta();
+		var pages = useSelect(function (select) {
+			return select('core').getEntityRecords('postType', 'page', { per_page: 100, status: 'publish', _fields: 'id,title' });
+		}, []);
+		if (!f.isForm) {
+			return null;
+		}
+		var m = f.meta;
+		var pageOptions = [{ value: 0, label: 'Geen: melding bij het formulier' }].concat((pages || []).map(function (p) {
+			return { value: p.id, label: (p.title && p.title.rendered) || ('#' + p.id) };
+		}));
+		return el(Panel, { name: 'goede-hosting-form', title: 'Formulier' },
+			el(c.TextControl, { label: 'Tekst op de verzendknop', value: m.gh_form_button || '', placeholder: 'Versturen', onChange: function (v) { f.set('gh_form_button', v); } }),
+			el(c.TextareaControl, { label: 'Bevestiging na het versturen', value: m.gh_form_success || '', placeholder: 'Bedankt! Je bericht is verstuurd.', onChange: function (v) { f.set('gh_form_success', v); } }),
+			el(c.SelectControl, {
+				label: 'Of: na het versturen naar deze pagina', value: m.gh_form_redirect_page || 0, options: pageOptions,
+				onChange: function (v) { f.set('gh_form_redirect_page', parseInt(v, 10) || 0); }
+			}),
+			cfg.canMail ? el(c.TextControl, {
+				label: 'Of: naar dit adres (extern)', type: 'url', value: m.gh_form_redirect_url || '', placeholder: 'https://',
+				help: 'Gaat voor de pagina. Alleen beheerders kunnen dit instellen.',
+				onChange: function (v) { f.set('gh_form_redirect_url', v); }
+			}) : null,
+			cfg.canMail ? el(c.TextControl, {
+				label: 'Ontvanger standaardmail', type: 'email', value: m.gh_form_recipient || '',
+				help: 'Leeg: het adres uit Inzendingen > Instellingen of de bedrijfsgegevens. Geldt als er hieronder geen meldingen zijn.',
+				onChange: function (v) { f.set('gh_form_recipient', v); }
+			}) : null);
+	}
+
+	function NotificationsPanel() {
+		var f = useFormMeta();
+		if (!f.isForm || !cfg.canMail) {
+			return null;
+		}
+		var list = [];
+		try { list = JSON.parse(f.meta.gh_form_notifications || '[]') || []; } catch (e) { list = []; }
+		function save(next) { f.set('gh_form_notifications', JSON.stringify(next)); }
+		function change(i, key, value) {
+			var next = list.slice();
+			next[i] = Object.assign({}, next[i]);
+			next[i][key] = value;
+			save(next);
+		}
+		var replyOptions = [{ value: '', label: 'Geen' }].concat(emailFields());
+		var items = list.map(function (n, i) {
+			return el('div', { key: i, style: { borderTop: '1px solid #ddd', paddingTop: '10px', marginTop: '10px' } },
+				el('strong', null, 'Melding ' + (i + 1)),
+				el(c.TextControl, { label: 'Naar', value: n.to || '', help: 'E-mailadressen met komma\'s, of {veld:email} voor een bevestiging aan de afzender.', onChange: function (v) { change(i, 'to', v); } }),
+				el(c.TextControl, { label: 'Onderwerp', value: n.subject || '', placeholder: '{formulier}: …', onChange: function (v) { change(i, 'subject', v); } }),
+				el(c.TextareaControl, { label: 'Bericht', value: n.message || '', rows: 5, placeholder: '{alle_velden}', onChange: function (v) { change(i, 'message', v); } }),
+				el(c.SelectControl, { label: 'Antwoorden naar', value: n.reply_to || '', options: replyOptions, onChange: function (v) { change(i, 'reply_to', v); } }),
+				el(c.Button, { variant: 'link', isDestructive: true, onClick: function () { save(list.filter(function (x, j) { return j !== i; })); } }, 'Melding verwijderen'));
+		});
+		return el(Panel, { name: 'goede-hosting-form-notifications', title: 'Meldingen (e-mail)' },
+			el('p', { className: 'description' }, list.length ? 'Deze e-mails gaan na elke inzending.' : 'Geen eigen meldingen: de standaardmail gaat naar de ontvanger.'),
+			items,
+			list.length < 5 ? el(c.Button, { variant: 'secondary', style: { marginTop: '10px' }, onClick: function () { save(list.concat([{ to: '', subject: '', message: '', reply_to: '' }])); } }, 'Melding toevoegen') : null,
+			el('p', { className: 'description', style: { marginTop: '10px' } }, 'Variabelen: ' + cfg.tags.join(' ') + ' (bij {veld:…} de technische naam van het veld).'));
+	}
+
+	function WebhookPanel() {
+		var f = useFormMeta();
+		if (!f.isForm || !cfg.canMail) {
+			return null;
+		}
+		return el(Panel, { name: 'goede-hosting-form-webhook', title: 'Webhook' },
+			el(c.TextControl, {
+				label: 'Adres (https)', type: 'url', value: f.meta.gh_form_webhook_url || '', placeholder: 'https://hooks.zapier.com/…',
+				help: 'Na elke inzending gaan de antwoorden als JSON naar dit adres (Zapier, Make, n8n …). De sleutel om de handtekening te controleren staat onder het formulier, in het vak Webhook.',
+				onChange: function (v) { f.set('gh_form_webhook_url', v); }
+			}));
+	}
+
+	function TemplatePanel() {
+		var f = useFormMeta();
+		var state = wp.element.useState('');
+		if (!f.isForm || !cfg.templates) {
+			return null;
+		}
+		var choice = state[0];
+		var options = [{ value: '', label: 'Kies een sjabloon' }].concat(Object.keys(cfg.templates).map(function (k) {
+			return { value: k, label: cfg.templates[k].label };
+		}));
+		function apply() {
+			var tpl = cfg.templates[choice];
+			if (!tpl) {
+				return;
+			}
+			var current = wp.data.select('core/block-editor').getBlocks();
+			if (current.length && !window.confirm('De huidige velden worden vervangen door het sjabloon "' + tpl.label + '". Doorgaan?')) {
+				return;
+			}
+			var blocks = tpl.blocks.map(function (b) { return wp.blocks.createBlock(b[0], b[1] || {}); });
+			wp.data.dispatch('core/block-editor').resetBlocks(blocks);
+			if (!wp.data.select('core/editor').getEditedPostAttribute('title')) {
+				wp.data.dispatch('core/editor').editPost({ title: tpl.label });
+			}
+		}
+		return el(Panel, { name: 'goede-hosting-form-template', title: 'Sjabloon' },
+			el(c.SelectControl, { label: 'Begin met een sjabloon', value: choice, options: options, onChange: state[1] }),
+			choice ? el('p', { className: 'description' }, cfg.templates[choice].description) : null,
+			el(c.Button, { variant: 'secondary', disabled: !choice, onClick: apply }, 'Sjabloon gebruiken'));
+	}
+
 	if (Panel && wp.plugins) {
 		wp.plugins.registerPlugin('goede-hosting-form-settings', {
 			render: function () {
-				var postType = useSelect(function (select) { return select('core/editor').getCurrentPostType(); }, []);
-				var entity = wp.coreData.useEntityProp('postType', cfg.postType, 'meta');
-				if (postType !== cfg.postType) {
-					return null;
-				}
-				var meta = entity[0] || {};
-				var setMeta = entity[1];
-				function field(key, value) {
-					var changes = {};
-					changes[key] = value;
-					setMeta(Object.assign({}, meta, changes));
-				}
-				return el(Panel, { name: 'goede-hosting-form', title: 'Formulier' },
-					el(c.TextControl, { label: 'Tekst op de verzendknop', value: meta.gh_form_button || '', placeholder: 'Versturen', onChange: function (v) { field('gh_form_button', v); } }),
-					el(c.TextareaControl, { label: 'Bevestiging na het versturen', value: meta.gh_form_success || '', placeholder: 'Bedankt! Je bericht is verstuurd.', onChange: function (v) { field('gh_form_success', v); } }),
-					cfg.canMail
-						? el(c.TextControl, { label: 'Ontvanger (e-mail)', type: 'email', value: meta.gh_form_recipient || '', help: 'Leeg: het adres uit Inzendingen > Instellingen of de bedrijfsgegevens.', onChange: function (v) { field('gh_form_recipient', v); } })
-						: null);
+				return el(Fragment, null, el(TemplatePanel), el(SettingsPanel), el(NotificationsPanel), el(WebhookPanel));
 			}
 		});
 	}

@@ -110,6 +110,9 @@ $count = count( $steps );
 			</fieldset>
 		<?php endforeach; ?>
 
+		<?php if ( '' !== $args['captcha'] ) : ?>
+			<div class="gh-form__captcha-wrap" data-gh-submit-extra><?php echo $args['captcha']; ?></div>
+		<?php endif; ?>
 		<div class="gh-form__foot" data-gh-submit>
 			<p class="gh-form__hint"><span aria-hidden="true">*</span> <?php esc_html_e( 'verplicht veld', 'goede-hosting' ); ?></p>
 			<button class="gh-form__button wp-element-button" type="submit"><?php echo esc_html( $args['button_text'] ); ?></button>
