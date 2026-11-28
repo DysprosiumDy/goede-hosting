@@ -16,6 +16,15 @@
 - **Entries**: read/unread (new ones bold with "Nieuw", "Markeer als ongelezen"), star, notes, views "Ongelezen" and "Met ster", search in the answers, CSV export of the current selection (Excel-friendly, formula injection blocked).
 - **Spam** (Inzendingen > Instellingen): Cloudflare Turnstile or hCaptcha for all forms (checked on the server), Akismet when installed (opt-in), blocked words and e-mail domains (normal confirmation, nothing stored or sent, counted on the settings page).
 - The theme's contact form works as before (same fields filter, template and submissions).
+- **SEO module** (`seo`, new): works without configuration and stays silent when Yoast, Rank Math, AIOSEO, SEOPress, The SEO Framework or Slim SEO is active.
+  - Titles and descriptions from templates with variables (`{titel}`, `{sitenaam}`, `{scheiding}`, `{slogan}`, `{samenvatting}`, `{zoekterm}`, `{pagina}`, `{jaar}`); an automatic description from the excerpt or the first paragraphs (ends at a full sentence where it can).
+  - Editor panel "SEO": Google preview (desktop / phone) with length meters, social preview, SEO title, description, noindex, nofollow, canonical, social title, description and image.
+  - SEO title, description and noindex for categories and tags.
+  - noindex for author pages, date archives, page 2+ and per taxonomy; search and 404 always noindex; canonical for home, archives and terms.
+  - Open Graph and X cards with an image chain (own, featured, default, first image on the page, logo).
+  - WordPress' own XML sitemap tuned: no noindex content, no double front page, lastmod, author sitemap only when indexed.
+  - Extra robots.txt lines, `/llms.txt`, Google and Bing verification (pasting the whole tag works).
+  - Settings in Goede Hosting > SEO.
 - Hidden fields always use the value set in the builder (a visitor can't change them).
 
 ## 1.1.1 (2026-11-28)

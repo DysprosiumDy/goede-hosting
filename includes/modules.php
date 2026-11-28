@@ -92,6 +92,15 @@ function goede_hosting_register_core_modules() {
 		)
 	);
 	goede_hosting_register_module(
+		'seo',
+		array(
+			'label'       => __( 'SEO', 'goede-hosting' ),
+			'description' => __( 'Titels, beschrijvingen, Google- en socialvoorbeeld, noindex, canonical, Open Graph, sitemap, robots.txt en llms.txt. Werkt zonder instellen; zwijgt als er al een andere SEO-plugin actief is.', 'goede-hosting' ),
+			'file'        => 'seo/seo.php',
+			'settings'    => 'admin.php?page=goede-hosting-seo',
+		)
+	);
+	goede_hosting_register_module(
 		'importer',
 		array(
 			'label'       => __( 'Inhoud importeren', 'goede-hosting' ),

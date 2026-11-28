@@ -14,6 +14,7 @@ another one brings it along when switched on, and is switched off with it. Data 
 | --- | --- | --- |
 | `company` | Company details, shortcodes, block bindings | Instellingen > Bedrijfsgegevens |
 | `contact-form` | Forms built in the editor, the theme's contact form, stored submissions, privacy tools, daily cleanup | Goede Hosting > Formulieren, Inzendingen (+ Instellingen) |
+| `seo` | Titles, descriptions, previews, robots, canonical, Open Graph / X, sitemap, robots.txt, llms.txt | Goede Hosting > SEO, editor panel SEO |
 | `importer` | Imports a content package (pages, media, company details) | Weergave > Goede Hosting Importeer Inhoud |
 | `whatsapp-button` | Floating WhatsApp button (needs `company`) | checkbox in Bedrijfsgegevens |
 
@@ -49,6 +50,32 @@ The module's file is loaded on `after_setup_theme` (priority 1) when the module 
 `goede_hosting_module_loaded` fires with its name. `goede_hosting_module_active( 'mijn-module' )` tells whether it runs.
 Put its admin page under the **Goede Hosting** menu (`add_submenu_page( 'goede-hosting', … )`). On plugin deactivation
 the action `goede_hosting_deactivate` fires (clear your cron jobs there).
+
+## SEO (`seo`)
+Works the moment it is on, without configuration. Stays silent (nothing in `<head>`, no sitemap changes) when another SEO
+plugin is active: Yoast SEO, Rank Math, All in One SEO, SEOPress, The SEO Framework or Slim SEO.
+
+- **Titles** from templates per kind of page (Goede Hosting > SEO) with `{titel}`, `{sitenaam}`, `{scheiding}`,
+  `{slogan}`, `{samenvatting}`, `{zoekterm}`, `{pagina}`, `{jaar}`; empty variables leave no dangling separator.
+- **Descriptions**: written per page, else automatic from the excerpt or the first real paragraphs of the content
+  (navigation, headings and forms skipped; ends at a full sentence where possible). Worked out when the page is saved,
+  not on every visit. Home page: its own field in the settings.
+- **Editor panel "SEO"** (every public post type): Google preview for desktop and phone with length meters, social
+  preview, and the fields SEO title, description, noindex, nofollow, canonical URL, social title, description and image.
+  Categories and tags get SEO title, description and noindex on their edit screen.
+- **Robots**: through WordPress' `wp_robots`. noindex per page and term; for author pages, date archives, page 2+ of
+  overviews and per taxonomy (settings); search results and 404 always. A site that discourages search engines gets
+  noindex everywhere.
+- **Canonical**: WordPress' own on single pages (override per page), ours on the home page, archives and terms.
+- **Open Graph / X**: title, description, URL, type, dates, image (own social image, featured image, default image from
+  the settings, first image on the page, logo or site icon), `twitter:card`, optional `twitter:site`.
+- **Sitemap**: WordPress' own `/wp-sitemap.xml`, tuned: noindex pages and terms and excluded post types left out, the
+  static front page not listed twice, `lastmod` on every entry, the author sitemap only when author pages are indexed.
+- **robots.txt**: extra lines from the settings (a real `robots.txt` file on the server wins). **llms.txt**:
+  `/llms.txt` with the site description and the indexable pages with their descriptions (cached a day).
+- **Verification**: Google Search Console and Bing codes (pasting the whole meta tag works).
+- Filters: `goede_hosting_seo_post_types`, `goede_hosting_seo_taxonomies`, `goede_hosting_seo_context` (everything that
+  goes into the head, per request).
 
 ## Company details (`company`)
 All empty until filled in (or set by a content package). Fields: `email`, `phone`, `phone_e164`, `whatsapp`, `address1`,

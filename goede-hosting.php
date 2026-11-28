@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Goede Hosting
- * Description: Basisfunctionaliteit voor WordPress sites gebouwd door Goede Hosting, in modules: bedrijfsgegevens, formulieren (bouwen in de editor) met inzendingen, inhoud importeren en een WhatsApp-knop.
+ * Description: Basisfunctionaliteit voor WordPress sites gebouwd door Goede Hosting, in modules: bedrijfsgegevens, formulieren (bouwen in de editor) met inzendingen, SEO, inhoud importeren en een WhatsApp-knop.
  * Version: 1.2.0
  * Requires at least: 6.6
  * Requires PHP: 8.5
