@@ -49,6 +49,14 @@ function goede_hosting_seo_analysis_routes() {
 					'type'    => 'string',
 					'default' => '',
 				),
+				'title'     => array(
+					'type'    => 'string',
+					'default' => '',
+				),
+				'slug'      => array(
+					'type'    => 'string',
+					'default' => '',
+				),
 			),
 		)
 	);
@@ -66,30 +74,37 @@ function goede_hosting_seo_analysis_rest( WP_REST_Request $request ) {
 	if ( ! $post ) {
 		return new WP_Error( 'not_found', __( 'Niet gevonden.', 'goede-hosting' ), array( 'status' => 404 ) );
 	}
+	$key   = 'gh_seo_analyse_' . get_current_user_id();
+	$count = (int) get_transient( $key );
+	if ( $count >= 60 ) {
+		return new WP_Error( 'too_many', __( 'Even geduld: te veel controles achter elkaar.', 'goede-hosting' ), array( 'status' => 429 ) );
+	}
+	set_transient( $key, $count + 1, MINUTE_IN_SECONDS );
 	$content = (string) $request->get_param( 'content' );
 	if ( strlen( $content ) > 2 * MB_IN_BYTES ) {
 		return new WP_Error( 'too_big', __( 'Te veel inhoud om te controleren.', 'goede-hosting' ), array( 'status' => 413 ) );
 	}
 	$keyphrase = trim( (string) strtok( sanitize_textarea_field( (string) $request->get_param( 'keyphrase' ) ), "\n" ) );
+	if ( '' === $keyphrase ) {
+		$keyphrase = goede_hosting_seo_auto_keyphrase( $post, '' !== (string) $request->get_param( 'title' ) ? (string) $request->get_param( 'title' ) : null );
+	}
 
-	// Render as on the site: the post is "current" for blocks that use it.
-	$previous        = $GLOBALS['post'] ?? null;
-	$GLOBALS['post'] = $post; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restored below.
-	setup_postdata( $post );
-	$html            = (string) apply_filters( 'the_content', $content ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core hook.
-	$GLOBALS['post'] = $previous; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restore.
-	wp_reset_postdata();
-	$html = (string) preg_replace( '#<(script|style|template|noscript)\b[^>]*>.*?</\1>#is', '', $html );
+	// Render as on the site (unsaved content), the post being the current one.
+	$html = goede_hosting_seo_render( $post, $content );
 
 	return rest_ensure_response(
 		array(
-			'html'        => mb_substr( $html, 0, 600000 ),
-			'auto'        => goede_hosting_seo_auto_from_html( $html, sanitize_textarea_field( (string) $request->get_param( 'excerpt' ) ) ),
-			'templateH1'  => goede_hosting_seo_template_has_h1( $post ),
-			'menu'        => goede_hosting_seo_in_menu( $post ),
-			'used'        => '' !== $keyphrase ? goede_hosting_seo_keyphrase_used( $keyphrase, $post->ID ) : array(),
-			'incoming'    => goede_hosting_seo_incoming_links( $post ),
-			'suggestions' => goede_hosting_seo_link_suggestions( $post, '' !== $keyphrase ? $keyphrase : get_the_title( $post ), $html ),
+			'html'          => mb_substr( $html, 0, 600000 ),
+			'auto'          => goede_hosting_seo_auto_from_html( $html, sanitize_textarea_field( (string) $request->get_param( 'excerpt' ) ) ),
+			'templateH1'    => goede_hosting_seo_template_has_h1( $post ),
+			// What "automatic" means right now (unsaved title, address and content).
+			'autoKeyphrase' => goede_hosting_seo_auto_keyphrase( $post, '' !== (string) $request->get_param( 'title' ) ? (string) $request->get_param( 'title' ) : null ),
+			'autoType'      => function_exists( 'goede_hosting_seo_page_type_auto' ) ? goede_hosting_seo_page_type_auto( $post, '' !== (string) $request->get_param( 'slug' ) ? sanitize_title( (string) $request->get_param( 'slug' ) ) : null, $content ) : '',
+			'menu'          => goede_hosting_seo_in_menu( $post ),
+			'used'          => '' !== $keyphrase ? goede_hosting_seo_keyphrase_used( $keyphrase, $post->ID ) : array(),
+			'incoming'      => goede_hosting_seo_incoming_links( $post ),
+			'broken'        => goede_hosting_seo_broken_links( $html, $post->ID ),
+			'suggestions'   => goede_hosting_seo_link_suggestions( $post, '' !== $keyphrase ? $keyphrase : get_the_title( $post ), $html ),
 		)
 	);
 }
@@ -128,112 +143,6 @@ function goede_hosting_seo_keyphrase_used( $keyphrase, $exclude ) {
 		}
 	}
 	return array_slice( $found, 0, 5 );
-}
-
-/**
- * Number of published pages whose content links to this post (by its path; also
- * finds links in block settings such as button URLs).
- *
- * @param WP_Post $post Post.
- * @return int|null Null when it can't be counted (front page, not published).
- */
-function goede_hosting_seo_incoming_links( $post ) {
-	if ( 'publish' !== $post->post_status || (int) get_option( 'page_on_front' ) === $post->ID ) {
-		return null;
-	}
-	$path = untrailingslashit( (string) wp_make_link_relative( get_permalink( $post ) ) );
-	if ( '' === $path || '/' === $path ) {
-		return null;
-	}
-	global $wpdb;
-	$types = goede_hosting_seo_post_types();
-	$in    = implode( ',', array_fill( 0, count( $types ), '%s' ) );
-	$likes = array();
-	// The address must end right there (a quote after it, with or without slash):
-	// a link to /diensten/seo/ is not a link to /diensten/.
-	foreach ( goede_hosting_seo_link_endings( $path ) as $needle ) {
-		$likes[] = '%' . $wpdb->esc_like( $needle ) . '%';
-	}
-	$or = implode( ' OR ', array_fill( 0, count( $likes ), 'post_content LIKE %s' ) );
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- placeholders built above; read only.
-	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_status = 'publish' AND ID <> %d AND post_type IN ($in) AND ( $or )", array_merge( array( $post->ID ), $types, $likes ) ) );
-}
-
-/**
- * The ways a link to a path can end in stored content: href="…/x/", "url":"/x".
- *
- * @param string $path Path without trailing slash.
- * @return string[]
- */
-function goede_hosting_seo_link_endings( $path ) {
-	return array( $path . '/"', $path . '"', $path . "/'", $path . "'", $path . '/#', $path . '#', $path . '/?', $path . '?' );
-}
-
-/**
- * Paths linked from the header, footer and menus (cached; cleared when one changes).
- *
- * @return array<string, true> Normalised paths.
- */
-function goede_hosting_seo_site_links() {
-	$links = get_transient( 'goede_hosting_seo_site_links' );
-	if ( is_array( $links ) ) {
-		return $links;
-	}
-	$html = '';
-	if ( function_exists( 'wp_is_block_theme' ) && wp_is_block_theme() ) {
-		foreach ( array( 'header', 'footer' ) as $part ) {
-			$template = get_block_template( get_stylesheet() . '//' . $part, 'wp_template_part' );
-			if ( $template && '' !== (string) $template->content ) {
-				$html .= do_blocks( (string) $template->content ) . (string) $template->content;
-			}
-		}
-	}
-	foreach ( wp_get_nav_menus() as $menu ) {
-		foreach ( (array) wp_get_nav_menu_items( $menu ) as $item ) {
-			$html .= ' href="' . esc_url( (string) $item->url ) . '"';
-		}
-	}
-	$links = array();
-	if ( preg_match_all( '#(?:href=["\']|"url":")([^"\']+)#i', $html, $m ) ) {
-		foreach ( $m[1] as $url ) {
-			$url  = str_replace( '\\/', '/', $url );
-			$path = goede_hosting_redirect_normalize( strtok( $url, '#' ) );
-			if ( '' !== $path && ! preg_match( '#^(https?:)?//#i', $path ) ) {
-				$links[ strtok( $path, '?' ) ] = true;
-			}
-		}
-	}
-	set_transient( 'goede_hosting_seo_site_links', $links, 12 * HOUR_IN_SECONDS );
-	return $links;
-}
-
-/**
- * Clears the cached menu links when a template part, navigation or menu changes.
- *
- * @param int $post_id Post ID.
- */
-function goede_hosting_seo_site_links_flush( $post_id = 0 ) {
-	if ( ! $post_id || in_array( get_post_type( $post_id ), array( 'wp_template_part', 'wp_navigation', 'wp_template', 'nav_menu_item' ), true ) ) {
-		delete_transient( 'goede_hosting_seo_site_links' );
-	}
-}
-add_action( 'save_post', 'goede_hosting_seo_site_links_flush' );
-add_action( 'wp_update_nav_menu', 'goede_hosting_seo_site_links_flush', 10, 0 );
-add_action( 'switch_theme', 'goede_hosting_seo_site_links_flush', 10, 0 );
-add_action( 'customize_save_after', 'goede_hosting_seo_site_links_flush', 10, 0 );
-
-/**
- * Whether the header, footer or a menu links to this post.
- *
- * @param WP_Post $post Post.
- * @return bool
- */
-function goede_hosting_seo_in_menu( $post ) {
-	if ( 'publish' !== $post->post_status ) {
-		return false;
-	}
-	$path = goede_hosting_redirect_normalize( (string) get_permalink( $post ) );
-	return isset( goede_hosting_seo_site_links()[ $path ] );
 }
 
 /**

@@ -6,6 +6,15 @@ are built in; every site fills its own details and every theme can adapt fields,
 Requires WordPress 6.6+ and PHP 8.5+. Updates itself from the latest GitHub Release (asset `goede-hosting.zip`, checked at most every
 six hours; *Dashboard > Updates > Opnieuw controleren* checks right away).
 
+**Signed updates.** A site only installs a release that also has `goede-hosting.zip.sig`: an Ed25519 signature over
+`goede-hosting|<version>|<sha256 of the zip>`, checked against the public key in `includes/updater.php`
+(`GOEDE_HOSTING_SIGNING_KEY`), and only from this repository's release downloads. Someone with access to the GitHub
+account can't push code to the sites without the secret key, and can't offer an old zip as a new version.
+`bin/build-zip.py` signs automatically (`bin/sign-zip.php`, PHP with sodium) when the secret key is at
+`~/.goede-hosting/release-signing.key` (or the file in `GOEDE_HOSTING_SIGNING_KEY_FILE`). Never commit that key; keep a
+backup. Without it, a new key can only reach the sites through a release signed with the old one, or by uploading the
+plugin by hand.
+
 ## Modules
 Every feature is a module. Switch them on or off in **Goede Hosting > Modules** (administrators). A module that needs
 another one brings it along when switched on, and is switched off with it. Data and settings stay when a module is off.
@@ -55,6 +64,38 @@ the action `goede_hosting_deactivate` fires (clear your cron jobs there).
 Works the moment it is on, without configuration. Stays silent (nothing in `<head>`, no sitemap changes) when another SEO
 plugin is active: Yoast SEO, Rank Math, All in One SEO, SEOPress, The SEO Framework or Slim SEO.
 
+Five parts are sub-modules that can be switched off on their own in Goede Hosting > Modules (each needs `seo`):
+`seo-schema` (schema and breadcrumbs, `includes/seo/schema/`), `seo-redirects` (redirects and the 404 list,
+`includes/seo/redirects/`), `seo-analysis` (the editor panel SEO-analyse, `includes/seo/analysis/`), `seo-indexnow` and
+`seo-search-console` (`includes/seo/search-console/`, see below).
+The file layout is listed at the top of `includes/seo/seo.php`.
+
+**Search Console** (`seo-search-console`, Goede Hosting > Search Console). Clicks, impressions, CTR and position per
+page over the last 28 days with data, the search queries per page and for the site, and "Bijna op pagina 1" (queries on
+position 8-20 with impressions). Shown on its own page, as a column in the SEO-overzicht and as the editor panel
+"Google Search Console" (with "+ zoekwoord" to use a query as keyphrase). Synced daily with WP-Cron and on "Nu
+bijwerken"; stored in the option `goede_hosting_gsc_data`. The API is free. Connecting:
+1. Google Cloud Console: a project with the "Google Search Console API" on, a service account without roles, a JSON key.
+2. Search Console: add the service account's e-mail address as a user of the property, permission "Beperkt".
+3. The key: `define( 'GOEDE_HOSTING_GSC_KEY_FILE', '/path/outside/the/web/root/key.json' );` in wp-config.php (best), or
+   paste it on the page (non-autoloaded option, never shown again). One service account per client site keeps a leaked
+   key limited to that site's numbers.
+The property is found by itself (domain property, else the URL prefix of the home page; a choice when there are more).
+Only the read-only scope is asked for, and requests only go to fixed Google addresses (`token_uri` in the key is ignored).
+
+**Automatic vs own values.** An empty field is automatic and follows the content and the defaults; only what someone
+changed is stored (settings: only what differs from the defaults, so better defaults or a preset reach the site later).
+Everywhere a value is shown with a label: *Automatisch*, *Zelf ingevuld*, *Geïmporteerd (Yoast / Rank Math)*, *Uit
+inhoudspakket*, *Automatische tekst* (a copied automatic description; *Verouderd* once the content changed), with
+"Terug naar automatisch". Per post the origin of non-typed values is in `_gh_seo_src`. Automatic values:
+- organisation type (LocalBusiness with an address, else Organization), country (postal code, else the site language),
+  profiles (social links in the header and footer), X account (from an x.com / twitter.com profile);
+- keyphrase (from the title; for a front page called Home, from the tagline or site name), page type (Contact, About,
+  FAQ from the address, a contact form or three questions), "hoeft niet te scoren" (contact, privacy, terms …);
+- default social image (the front page's featured image, then the logo), image alt texts from the media library
+  (filter `goede_hosting_seo_alt_fallback`), the home page description from the front page itself;
+- IndexNow on, its key made when first needed.
+
 - **Titles** from templates per kind of page (Goede Hosting > SEO) with `{titel}`, `{sitenaam}`, `{scheiding}`,
   `{slogan}`, `{samenvatting}`, `{zoekterm}`, `{pagina}`, `{jaar}`; empty variables leave no dangling separator.
 - **Descriptions**: written per page, else automatic from the excerpt or the first real paragraphs of the content
@@ -71,12 +112,18 @@ plugin is active: Yoast SEO, Rank Math, All in One SEO, SEOPress, The SEO Framew
   the settings, first image on the page, logo or site icon), `twitter:card`, optional `twitter:site`.
 - **Sitemap**: WordPress' own `/wp-sitemap.xml`, tuned: noindex pages and terms and excluded post types left out, the
   static front page not listed twice, `lastmod` on every entry, the author sitemap only when author pages are indexed.
+- **SEO-alarm**: a notice for administrators on every admin screen when a live site discourages search engines, or
+  the home page or a page in the menu is noindex (not on test, staging or local addresses; hidden for a week on request).
+- **Broken internal links**: links through a redirect, to a removed, trashed or unpublished page, or to an address in
+  the 404 list; in the editor's analysis and in the overview (worked out when a page is saved).
 - **robots.txt**: extra lines from the settings (a real `robots.txt` file on the server wins). **llms.txt**:
   `/llms.txt` with the site description and the indexable pages with their descriptions (cached a day).
 - **Verification**: Google Search Console and Bing codes (pasting the whole meta tag works).
 - **Schema (JSON-LD)**: one `@graph` per page, nodes linked by `@id`: the organisation (type chosen in the settings:
   Organization, LocalBusiness and sub-types, or Person) with logo, e-mail, phone, address and KvK number from
-  Bedrijfsgegevens, profiles (`sameAs`), opening hours ("ma-vr 09:00-17:00") and price range; WebSite;
+  Bedrijfsgegevens, profiles (`sameAs`), opening hours ("ma-vr 09:00-17:00"), special opening hours for holidays ("25-12 gesloten", "27-12 t/m
+  02-01 gesloten"; without a year every year again), `hasMap` (setting "Kaartlink", else a Google Maps link from the
+  profiles or the footer) and price range; WebSite;
   WebPage (CollectionPage, SearchResultsPage, ProfilePage automatically, or a type chosen per page: Over ons, Contact,
   Veelgestelde vragen …); BreadcrumbList; Article with author on posts; FAQ from Details blocks whose summary ends in
   "?" (Google shows FAQ results only for a few kinds of sites; other search engines and AI assistants still read it).
@@ -135,8 +182,9 @@ plugin is active: Yoast SEO, Rank Math, All in One SEO, SEOPress, The SEO Framew
   `manage_options` (filter `goede_hosting_seo_advanced_capability`); others don't see them and can't change them
   through the REST API either. A page on noindex shows a notice to everyone.
 - **SEO-overzicht** (Goede Hosting > SEO-overzicht, administrators): all pages and posts in one table with SEO title,
-  description, keyphrase and noindex editable in bulk, and per page what needs attention (no keyphrase, automatic
-  description, too long, little text, images without alt, no page linking to it, noindex). Click a problem to filter;
+  description, keyphrase and noindex editable in bulk (each field labelled automatic / own / imported), and per page what
+  needs attention: too long, little text, images without alt, no page linking to it (menu links count), broken links,
+  the same title or description as another page, noindex; automatic keyphrase and description are shown in grey. Click a problem to filter;
   the number of images in the media library without alt text.
 - **Import from Yoast SEO and Rank Math** (tab in SEO-overzicht): SEO title and description (variables converted),
   keyphrases, noindex/nofollow, canonical, social title/description/image, page type, categories and tags, and
@@ -148,9 +196,10 @@ plugin is active: Yoast SEO, Rank Math, All in One SEO, SEOPress, The SEO Framew
 - **Settings to another site**: download them as JSON (optionally with the redirects) and import them on another
   site. Images, logo, verification codes and the IndexNow key stay per site. For new sites: an `"seo"` object in a
   content package's `manifest.json` (applied when the site has no SEO settings yet, or with "overschrijven"), or the
-  filter `goede_hosting_seo_defaults`.
+  filter `goede_hosting_seo_defaults`. Per page a package can bring `"seo": { "title", "description", "keyphrases",
+  "og_title", "og_description" }` (marked *Uit inhoudspakket*; noindex and canonical never come from a package).
 - **Archive page 2, 3 …** always get "Pagina 2" in the title (no duplicate titles).
-- **IndexNow** (opt-in): new and changed pages are sent to api.indexnow.org a minute after saving (Bing, Yandex,
+- **IndexNow** (on by default, can be switched off): new and changed pages are sent to api.indexnow.org a minute after saving (Bing, Yandex,
   Seznam, Naver …), in the background; the key is made once and served at `/{key}.txt`. Nothing is sent for noindex
   pages, from a site that discourages search engines, from a local/test address or when another SEO plugin is active.
   The settings page shows the last result.
@@ -199,10 +248,10 @@ All empty until filled in (or set by a content package). Fields: `email`, `phone
   `goede_hosting_form_templates`).
 - **After sending**: the confirmation message, a page, or (administrators) an external URL.
 - **Notifications** (panel "Meldingen", administrators): up to five e-mails, each with recipients (addresses, or
-  `{veld:email}` for a confirmation to the sender), subject, message and Reply-To field. Variables: `{veld:<naam>}`,
-  `{alle_velden}` (only filled-in answers), `{formulier}`, `{pagina}`, `{datum}`, `{inzending}`. Without notifications the
-  standard mail goes to the recipient. A confirmation to the sender can carry what the visitor typed (their name, for
-  instance) to any address they enter; the per-IP and site-wide limits keep that from being abused.
+  subject, message and Reply-To field. Recipients are fixed addresses only: there is no confirmation mail to the
+  visitor, because an address typed into the form would let anyone make the site mail any address, with their own text,
+  from the client's domain. Variables: `{veld:<naam>}`, `{alle_velden}` (only filled-in answers), `{formulier}`,
+  `{pagina}`, `{datum}`, `{inzending}`. Without notifications the standard mail goes to the recipient.
 - **Webhook** (panel "Webhook", administrators): an https URL that gets every submission as JSON, sent in the background
   (WP-Cron) with `wp_safe_remote_post()` (no local or private addresses), one retry after five minutes, result in the
   submission. Headers `X-GoedeHosting-Event: inzending`, `X-GoedeHosting-Timestamp`, and
@@ -231,7 +280,7 @@ Akismet and the block lists give the normal confirmation but store and send noth
 Mention the CAPTCHA provider and Akismet in the privacy statement before switching them on.
 
 ## Contact form (`contact-form`)
-Block **Goede Hosting Contactformulier** (`goede-hosting/contact-form`: button text, confirmation, optional recipient) or
+Block **Goede Hosting Contactformulier** (`goede-hosting/contact-form`: button text, confirmation) or
 `goede_hosting_contact_form( array( 'button_text' => '', 'success_text' => '' ) )` in PHP.
 
 - Fields: filter `goede_hosting_contact_fields`. Default: `naam`, `email`, `bericht`. Per field: `label`, `type`
@@ -241,15 +290,20 @@ Block **Goede Hosting Contactformulier** (`goede-hosting/contact-form`: button t
 - Markup: copy `templates/contact-form.php` to `<theme>/goede-hosting/contact-form.php`.
   Helpers: `goede_hosting_contact_control( $field, $attrs )`, `goede_hosting_contact_error( $field, $class )`.
 - Styling: `assets/css/contact-form.css` (neutral). Off: `add_filter( 'goede_hosting_contact_form_css', '__return_false' );`
-- Recipient: the block's own address (only on pages written and last edited by an administrator), else
-  Inzendingen > Instellingen, else the company e-mail, else the admin e-mail. A theme block can carry a recipient too:
-  filter `goede_hosting_contact_form_blocks`.
+- Recipient: Inzendingen > Instellingen, else the company e-mail, else the admin e-mail (filter
+  `goede_hosting_contact_recipient`). An address in the page content is never used (editors can change blocks).
 - Spam protection: nonce, honeypot, minimum fill time (3 s), form valid for 2 hours, 5 attempts per IP per hour
   (IPv6 per /64; every attempt counts). Site-wide, only 30 per hour are mailed: the rest is stored without mail
   (marked in the submission), so a flood can't block the form. An expired session or too fast submission sends the
   visitor back with what they typed (kept 15 minutes).
-- Behind a proxy that doesn't restore the visitor's IP: `define( 'GOEDE_HOSTING_PROXY_IP_HEADER', 'HTTP_CF_CONNECTING_IP' );`
-  in wp-config.php (or filter `goede_hosting_contact_proxy_ip_header`). Only when every request passes that proxy.
+- Visitor IP behind a proxy (`includes/contact-form/client-ip.php`): Cloudflare is recognised by itself
+  (`CF-Connecting-IP` only counts when the request comes from Cloudflare's ranges, built in and refreshed weekly from
+  api.cloudflare.com). Another proxy or load balancer: `define( 'GOEDE_HOSTING_PROXY_IP_HEADER', 'HTTP_X_FORWARDED_FOR' );`
+  in wp-config.php; it is believed when the request comes from a private address or from
+  `GOEDE_HOSTING_TRUSTED_PROXIES` (`'203.0.113.0/24, …'`, filter `goede_hosting_trusted_proxies`), and in a list the
+  last address that isn't one of those proxies is the visitor. Nobody can pick their own address by sending a header.
+- Field names that the submission itself uses (`gelezen`, `ster`, `notities`, `webhook`, `pagina` …, and anything
+  starting with `gh_` or `webhook_`) are refused; the form editor adds "-veld" to such a name made from a label.
 - Submissions: post type `gh_inzending`, read-only, admins only, deleted after the retention period
   (Inzendingen > Instellingen, default 24 months), included in WordPress' personal data export/erase. The IP address
   is only used (hashed) for the limit and not stored with a submission.
@@ -264,6 +318,9 @@ Block **Goede Hosting Contactformulier** (`goede-hosting/contact-form`: button t
 
 ## Content package (`importer`)
 A zip with `manifest.json`, `pages/<key>.html` (block markup) and `media/<file>` (jpg, png, webp, svg; max 20 MB in total).
+SVGs are cleaned with an allowlist: only SVG elements in the SVG namespace (no script, foreignObject, HTML forms or meta,
+animations), attributes without a namespace plus `xlink:href`, links only inside the SVG (`#id`) or an embedded raster
+image, no CSS `url()` outside the SVG.
 
 ```json
 {
@@ -289,5 +346,8 @@ Off until *Zwevende WhatsApp-knop tonen* is ticked in Bedrijfsgegevens and a Wha
 
 ## Development
 WordPress Coding Standards + PHP 8.5 compatibility: `phpcs` in this folder (`phpcs.xml.dist`), `phpcbf` fixes spacing.
+Tests (no WordPress or build step needed): `php tests/php/run.php` for the pure SEO functions (templates, paths, the
+settings store, opening hours, import parsing) and `node --test tests/js/` for the analyzer. `tests/fixtures/` is
+shared, so PHP and JS measure titles the same way. The plugin zip leaves `tests/` out.
 Release: bump `Version` in `goede-hosting.php` and `GOEDE_HOSTING_VERSION`, zip the folder as `goede-hosting/…` into
 `goede-hosting.zip`, and publish a GitHub Release `v<version>` with that asset.

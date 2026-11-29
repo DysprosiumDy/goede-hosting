@@ -14,7 +14,7 @@
 defined( 'ABSPATH' ) || exit;
 
 /** Version of the cached page statistics; raise it to recount. */
-const GOEDE_HOSTING_SEO_STATS_VERSION = '1';
+const GOEDE_HOSTING_SEO_STATS_VERSION = '2';
 
 /**
  * Menu item.
@@ -36,13 +36,7 @@ function goede_hosting_seo_post_stats( $post ) {
 	if ( is_array( $cached ) && ( $cached['stamp'] ?? '' ) === $stamp ) {
 		return $cached;
 	}
-	$previous        = $GLOBALS['post'] ?? null;
-	$GLOBALS['post'] = $post; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restored below.
-	setup_postdata( $post );
-	$html            = (string) apply_filters( 'the_content', $post->post_content ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core hook.
-	$GLOBALS['post'] = $previous; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restore.
-	wp_reset_postdata();
-	$html  = (string) preg_replace( '#<(script|style|nav|form)\b[^>]*>.*?</\1>#is', '', $html );
+	$html  = (string) preg_replace( '#<(nav|form)\b[^>]*>.*?</\1>#is', '', goede_hosting_seo_render( $post ) );
 	$noalt = 0;
 	if ( preg_match_all( '/<img\b[^>]*>/i', $html, $images ) ) {
 		foreach ( $images[0] as $img ) {
@@ -52,64 +46,15 @@ function goede_hosting_seo_post_stats( $post ) {
 		}
 	}
 	$stats = array(
-		'stamp' => $stamp,
-		'words' => goede_hosting_seo_word_count( $html ),
-		'noalt' => $noalt,
+		'stamp'  => $stamp,
+		'words'  => goede_hosting_seo_word_count( $html ),
+		'noalt'  => $noalt,
+		'broken' => 'publish' === $post->post_status ? count( goede_hosting_seo_broken_links( $html, $post->ID ) ) : 0,
 	);
 	update_post_meta( $post->ID, '_gh_seo_stats', $stats );
 	return $stats;
 }
 
-/**
- * Incoming links for all published pages, counted in one pass (cached an hour,
- * cleared when anything is saved).
- *
- * @return array<int, int> Post ID => number of other published pages that link to it.
- */
-function goede_hosting_seo_incoming_map() {
-	$map = get_transient( 'goede_hosting_seo_incoming' );
-	if ( is_array( $map ) ) {
-		return $map;
-	}
-	global $wpdb;
-	$types = goede_hosting_seo_post_types();
-	$in    = implode( ',', array_fill( 0, count( $types ), '%s' ) );
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- placeholders built above; read only, admin.
-	$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_content FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_type IN ($in) LIMIT 2000", $types ) );
-	$front = (int) get_option( 'page_on_front' );
-	$map   = array();
-	foreach ( $rows as $row ) {
-		if ( (int) $row->ID === $front ) {
-			continue;
-		}
-		$path = untrailingslashit( (string) wp_make_link_relative( get_permalink( (int) $row->ID ) ) );
-		if ( '' === $path || '/' === $path ) {
-			continue;
-		}
-		$count   = 0;
-		$endings = goede_hosting_seo_link_endings( $path );
-		foreach ( $rows as $other ) {
-			if ( $other->ID === $row->ID ) {
-				continue;
-			}
-			foreach ( $endings as $needle ) {
-				if ( false !== strpos( $other->post_content, $needle ) ) {
-					++$count;
-					break;
-				}
-			}
-		}
-		$map[ (int) $row->ID ] = $count;
-	}
-	set_transient( 'goede_hosting_seo_incoming', $map, HOUR_IN_SECONDS );
-	return $map;
-}
-add_action(
-	'save_post',
-	function () {
-		delete_transient( 'goede_hosting_seo_incoming' );
-	}
-);
 
 /**
  * Problems of a post: key => label.
@@ -120,20 +65,22 @@ add_action(
  */
 function goede_hosting_seo_post_issues( $post, $incoming ) {
 	$issues = array();
-	$c      = goede_hosting_seo_post_context( array( 'image' => array() ), $post, 'single' );
+	$c      = goede_hosting_seo_post_values( $post );
 	$stats  = goede_hosting_seo_post_stats( $post );
 	$full   = 'full' === goede_hosting_seo_profile( $post );
 	// The same limits as the analysis in the editor.
-	$min = 'post' === $post->post_type ? 300 : 250;
+	$limits = goede_hosting_seo_limits();
+	$min    = 'post' === $post->post_type ? $limits['wordsPost'] : $limits['wordsPage'];
 	if ( $full && '' === trim( (string) get_post_meta( $post->ID, '_gh_seo_keyphrase', true ) ) ) {
-		$issues['keyphrase'] = __( 'Geen zoekwoord', 'goede-hosting' );
+		/* translators: %s: the automatic keyphrase. */
+		$issues['keyphrase'] = sprintf( __( 'Automatisch zoekwoord: %s', 'goede-hosting' ), goede_hosting_seo_keyphrases( $post )['phrases'][0] ?? '' );
 	}
 	if ( '' === (string) get_post_meta( $post->ID, '_gh_seo_desc', true ) ) {
 		$issues['desc'] = '' === $c['description'] ? __( 'Geen beschrijving', 'goede-hosting' ) : __( 'Automatische beschrijving', 'goede-hosting' );
-	} elseif ( mb_strlen( $c['description'] ) > 160 ) {
+	} elseif ( mb_strlen( $c['description'] ) > $limits['descMax'] ) {
 		$issues['desc_long'] = __( 'Beschrijving te lang', 'goede-hosting' );
 	}
-	if ( goede_hosting_seo_title_width( $c['title'] ) > 580 ) {
+	if ( goede_hosting_seo_title_width( $c['title'] ) > $limits['titlePx'] ) {
 		$issues['title_long'] = __( 'Titel te lang', 'goede-hosting' );
 	}
 	if ( $full && $stats['words'] < $min / 2 ) {
@@ -147,6 +94,10 @@ function goede_hosting_seo_post_issues( $post, $incoming ) {
 	if ( $full && 'publish' === $post->post_status && isset( $incoming[ $post->ID ] ) && 0 === $incoming[ $post->ID ] && ! goede_hosting_seo_in_menu( $post ) ) {
 		$issues['orphan'] = __( 'Geen links hierheen', 'goede-hosting' );
 	}
+	if ( ! empty( $stats['broken'] ) ) {
+		/* translators: %d: number of links. */
+		$issues['broken'] = sprintf( _n( '%d kapotte link', '%d kapotte links', $stats['broken'], 'goede-hosting' ), $stats['broken'] );
+	}
 	if ( $c['noindex'] ) {
 		$issues['noindex'] = __( 'Niet in zoekmachines', 'goede-hosting' );
 	}
@@ -157,10 +108,8 @@ function goede_hosting_seo_post_issues( $post, $incoming ) {
  * Saves the bulk editor.
  */
 function goede_hosting_seo_overview_save() {
-	if ( ! current_user_can( 'manage_options' ) ) {
-		wp_die( esc_html__( 'Je mag dit niet doen.', 'goede-hosting' ), 403 );
-	}
-	check_admin_referer( 'gh_seo_bulk' );
+	goede_hosting_seo_admin_guard( 'gh_seo_bulk' );
+	// phpcs:disable WordPress.Security.NonceVerification -- checked in goede_hosting_seo_admin_guard().
 	$rows    = isset( $_POST['rows'] ) && is_array( $_POST['rows'] ) ? wp_unslash( $_POST['rows'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- each value goes through the meta sanitiser below.
 	$changed = 0;
 	foreach ( $rows as $id => $row ) {
@@ -186,6 +135,7 @@ function goede_hosting_seo_overview_save() {
 				} else {
 					update_post_meta( $id, $key, $clean );
 				}
+				goede_hosting_seo_set_source( $id, $key, '' );
 				$any = true;
 			}
 		}
@@ -194,9 +144,10 @@ function goede_hosting_seo_overview_save() {
 		}
 	}
 	/* translators: %d: number of pages. */
-	set_transient( 'gh_seo_overview_notice_' . get_current_user_id(), sprintf( _n( '%d pagina bijgewerkt.', '%d pagina\'s bijgewerkt.', $changed, 'goede-hosting' ), $changed ), MINUTE_IN_SECONDS );
+	goede_hosting_seo_flash( 'overview', sprintf( _n( '%d pagina bijgewerkt.', '%d pagina\'s bijgewerkt.', $changed, 'goede-hosting' ), $changed ) );
 	wp_safe_redirect( wp_get_referer() ? wp_get_referer() : admin_url( 'admin.php?page=goede-hosting-seo-overview' ) );
 	exit;
+	// phpcs:enable
 }
 add_action( 'admin_post_gh_seo_bulk', 'goede_hosting_seo_overview_save' );
 
@@ -210,13 +161,7 @@ function goede_hosting_seo_overview_page() {
 	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only view parameters.
 	$tab = sanitize_key( wp_unslash( $_GET['tab'] ?? 'overview' ) );
 	echo '<div class="wrap"><h1>' . esc_html__( 'SEO-overzicht', 'goede-hosting' ) . '</h1>';
-	foreach ( array( 'gh_seo_overview_notice_', 'gh_seo_import_notice_' ) as $prefix ) {
-		$notice = get_transient( $prefix . get_current_user_id() );
-		if ( $notice ) {
-			delete_transient( $prefix . get_current_user_id() );
-			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html( $notice ) . '</p></div>';
-		}
-	}
+	goede_hosting_seo_flash_render( 'overview' );
 	$base = admin_url( 'admin.php?page=goede-hosting-seo-overview' );
 	echo '<nav class="nav-tab-wrapper"><a class="nav-tab' . ( 'import' !== $tab ? ' nav-tab-active' : '' ) . '" href="' . esc_url( $base ) . '">' . esc_html__( 'Pagina\'s', 'goede-hosting' ) . '</a><a class="nav-tab' . ( 'import' === $tab ? ' nav-tab-active' : '' ) . '" href="' . esc_url( add_query_arg( 'tab', 'import', $base ) ) . '">' . esc_html__( 'Importeren uit Yoast of Rank Math', 'goede-hosting' ) . '</a></nav>';
 	if ( 'import' === $tab ) {
@@ -247,19 +192,52 @@ function goede_hosting_seo_overview_page() {
 	);
 	$incoming = goede_hosting_seo_incoming_map();
 	$labels   = array(
-		'keyphrase'  => __( 'Geen zoekwoord', 'goede-hosting' ),
-		'desc'       => __( 'Geen eigen beschrijving', 'goede-hosting' ),
+		'keyphrase'  => __( 'Automatisch zoekwoord', 'goede-hosting' ),
+		'desc'       => __( 'Automatische beschrijving', 'goede-hosting' ),
 		'title_long' => __( 'Titel te lang', 'goede-hosting' ),
 		'desc_long'  => __( 'Beschrijving te lang', 'goede-hosting' ),
 		'thin'       => __( 'Weinig tekst', 'goede-hosting' ),
 		'alt'        => __( 'Afbeeldingen zonder alt', 'goede-hosting' ),
 		'orphan'     => __( 'Geen links hierheen', 'goede-hosting' ),
+		'broken'     => __( 'Kapotte links', 'goede-hosting' ),
+		'dup_title'  => __( 'Zelfde titel', 'goede-hosting' ),
+		'dup_desc'   => __( 'Zelfde beschrijving', 'goede-hosting' ),
 		'noindex'    => __( 'Niet in zoekmachines', 'goede-hosting' ),
 	);
 	$counts   = array_fill_keys( array_keys( $labels ), 0 );
 	$rows     = array();
+	// Duplicate titles and descriptions among the published pages that are indexed.
+	$seen = array(
+		'title' => array(),
+		'desc'  => array(),
+	);
 	foreach ( $posts as $post ) {
-		$issues = goede_hosting_seo_post_issues( $post, $incoming );
+		if ( 'publish' !== $post->post_status ) {
+			continue;
+		}
+		$shown = goede_hosting_seo_post_values( $post );
+		if ( $shown['noindex'] ) {
+			continue;
+		}
+		$seen['title'][ mb_strtolower( $shown['title'] ) ][] = $post->ID;
+		if ( '' !== $shown['description'] ) {
+			$seen['desc'][ mb_strtolower( $shown['description'] ) ][] = $post->ID;
+		}
+	}
+	$dups = array();
+	foreach ( $seen as $what => $groups ) {
+		foreach ( $groups as $ids ) {
+			if ( count( $ids ) > 1 ) {
+				foreach ( $ids as $id ) {
+					$others = array_map( fn( $other ) => get_the_title( $other ), array_diff( $ids, array( $id ) ) );
+					/* translators: %s: other page titles. */
+					$dups[ $id ][ 'title' === $what ? 'dup_title' : 'dup_desc' ] = sprintf( 'title' === $what ? __( 'Zelfde titel als: %s', 'goede-hosting' ) : __( 'Zelfde beschrijving als: %s', 'goede-hosting' ), implode( ', ', $others ) );
+				}
+			}
+		}
+	}
+	foreach ( $posts as $post ) {
+		$issues = goede_hosting_seo_post_issues( $post, $incoming ) + ( $dups[ $post->ID ] ?? array() );
 		foreach ( array_keys( $issues ) as $key ) {
 			if ( isset( $counts[ $key ] ) ) {
 				++$counts[ $key ];
@@ -304,27 +282,28 @@ function goede_hosting_seo_overview_page() {
 	$rows     = array_slice( $rows, ( $paged - 1 ) * $per_page, $per_page );
 	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_seo_bulk">';
 	wp_nonce_field( 'gh_seo_bulk' );
-	echo '<table class="widefat striped gh-seo-overview"><thead><tr><th style="width:18%">' . esc_html__( 'Pagina', 'goede-hosting' ) . '</th><th style="width:22%">' . esc_html__( 'SEO-titel', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Metabeschrijving', 'goede-hosting' ) . '</th><th style="width:14%">' . esc_html__( 'Zoekwoord', 'goede-hosting' ) . '</th><th style="width:5%">' . esc_html__( 'Noindex', 'goede-hosting' ) . '</th><th style="width:15%">' . esc_html__( 'Aandacht', 'goede-hosting' ) . '</th></tr></thead><tbody>';
+	// Column with Search Console numbers when that sub-module is on and has data.
+	$gsc = function_exists( 'goede_hosting_gsc_data' ) && null !== goede_hosting_gsc_data();
+	echo '<table class="widefat striped gh-seo-overview"><thead><tr><th style="width:18%">' . esc_html__( 'Pagina', 'goede-hosting' ) . '</th><th style="width:22%">' . esc_html__( 'SEO-titel', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Metabeschrijving', 'goede-hosting' ) . '</th><th style="width:14%">' . esc_html__( 'Zoekwoord', 'goede-hosting' ) . '</th><th style="width:5%">' . esc_html__( 'Noindex', 'goede-hosting' ) . '</th>' . ( $gsc ? '<th style="width:11%">' . esc_html__( 'Google (28 dagen)', 'goede-hosting' ) . '</th>' : '' ) . '<th style="width:15%">' . esc_html__( 'Aandacht', 'goede-hosting' ) . '</th></tr></thead><tbody>';
 	if ( ! $rows ) {
-		echo '<tr><td colspan="6">' . esc_html__( 'Geen pagina\'s gevonden.', 'goede-hosting' ) . '</td></tr>';
+		echo '<tr><td colspan="' . ( $gsc ? 7 : 6 ) . '">' . esc_html__( 'Geen pagina\'s gevonden.', 'goede-hosting' ) . '</td></tr>';
 	}
 	foreach ( $rows as $item ) {
 		list( $post, $issues ) = $item;
-		$s                     = goede_hosting_seo_settings();
-		$values                = array(
-			'titel'        => wp_specialchars_decode( get_the_title( $post ), ENT_QUOTES ),
-			'samenvatting' => goede_hosting_seo_post_auto( $post ),
-		);
-		$auto                  = goede_hosting_seo_fill( (int) get_option( 'page_on_front' ) === $post->ID ? $s['titles']['home'] : $s['titles']['single'], $values );
+		$shown                 = goede_hosting_seo_post_values( $post );
+		$values                = array( 'samenvatting' => goede_hosting_seo_post_auto( $post ) );
+		$auto                  = $shown['auto_title'];
 		$kp                    = (string) strtok( (string) get_post_meta( $post->ID, '_gh_seo_keyphrase', true ), "\n" );
+		$kp_auto               = goede_hosting_seo_auto_keyphrase( $post );
 		$status                = 'publish' !== $post->post_status ? ' <span class="post-state">— ' . esc_html( get_post_status_object( $post->post_status )->label ?? $post->post_status ) . '</span>' : '';
 		$badges                = '';
 		foreach ( $issues as $key => $label ) {
-			$badges .= '<span style="display:inline-block;margin:0 4px 4px 0;padding:1px 6px;border-radius:9px;font-size:11px;background:' . ( in_array( $key, array( 'desc', 'noindex' ), true ) ? '#f0f0f1' : '#fcf0e3' ) . '">' . esc_html( $label ) . '</span>';
+			// Grey: fine as it is (automatic) or a choice; orange: worth a look.
+			$badges .= '<span style="display:inline-block;margin:0 4px 4px 0;padding:1px 6px;border-radius:9px;font-size:11px;background:' . ( in_array( $key, array( 'desc', 'keyphrase', 'noindex' ), true ) ? '#f0f0f1' : '#fcf0e3' ) . '">' . esc_html( $label ) . '</span>';
 		}
 		$name = 'rows[' . (int) $post->ID . ']';
 		printf(
-			'<tr><td><strong><a href="%1$s">%2$s</a></strong>%3$s<br><span class="description">%4$s</span> · <a href="%5$s" target="_blank" rel="noopener">%6$s</a></td><td><input type="text" class="widefat" name="%7$s[title]" value="%8$s" placeholder="%9$s" maxlength="200"></td><td><textarea class="widefat" rows="2" name="%7$s[desc]" placeholder="%10$s" maxlength="400">%11$s</textarea></td><td><input type="text" class="widefat" name="%7$s[keyphrase]" value="%12$s" maxlength="80"></td><td><input type="checkbox" name="%7$s[noindex]" value="1" aria-label="%13$s"%14$s></td><td>%15$s</td></tr>',
+			'<tr><td><strong><a href="%1$s">%2$s</a></strong>%3$s<br><span class="description">%4$s</span> · <a href="%5$s" target="_blank" rel="noopener">%6$s</a></td><td><input type="text" class="widefat" name="%7$s[title]" value="%8$s" placeholder="%9$s" maxlength="200">%16$s</td><td><textarea class="widefat" rows="2" name="%7$s[desc]" placeholder="%10$s" maxlength="400">%11$s</textarea>%17$s</td><td><input type="text" class="widefat" name="%7$s[keyphrase]" value="%12$s" placeholder="%19$s" maxlength="80">%18$s</td><td><input type="checkbox" name="%7$s[noindex]" value="1" aria-label="%13$s"%14$s></td>%20$s<td>%15$s</td></tr>',
 			esc_url( (string) get_edit_post_link( $post->ID ) ),
 			esc_html( '' !== get_the_title( $post ) ? get_the_title( $post ) : __( '(geen titel)', 'goede-hosting' ) ),
 			$status, // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
@@ -340,7 +319,12 @@ function goede_hosting_seo_overview_page() {
 			/* translators: %s: page title. */
 			esc_attr( sprintf( __( 'Noindex voor %s', 'goede-hosting' ), get_the_title( $post ) ) ),
 			checked( (bool) get_post_meta( $post->ID, '_gh_seo_noindex', true ), true, false ),
-			'' !== $badges ? $badges : '<span style="color:#00a32a">' . esc_html__( 'In orde', 'goede-hosting' ) . '</span>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+			'' !== $badges ? $badges : '<span style="color:#00a32a">' . esc_html__( 'In orde', 'goede-hosting' ) . '</span>', // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+			goede_hosting_seo_field_badge( $post->ID, '_gh_seo_title' ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the function.
+			goede_hosting_seo_field_badge( $post->ID, '_gh_seo_desc' ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the function.
+			goede_hosting_seo_field_badge( $post->ID, '_gh_seo_keyphrase' ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the function.
+			esc_attr( $kp_auto ),
+			$gsc ? '<td>' . goede_hosting_gsc_overview_cell( $post ) . '</td>' : '' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the function.
 		);
 	}
 	echo '</tbody></table>';
@@ -358,4 +342,29 @@ function goede_hosting_seo_overview_page() {
 		) . '</div></div>';
 	}
 	echo '<p class="description">' . esc_html__( 'Leeg laten is prima: dan maakt de site titel en beschrijving automatisch. Meer zoekwoorden en de analyse staan in de editor, paneel SEO-analyse.', 'goede-hosting' ) . '</p></div>';
+}
+
+/**
+ * Small label under a field: where its value comes from.
+ *
+ * @param int    $post_id Post ID.
+ * @param string $key     Meta key.
+ * @return string HTML.
+ */
+function goede_hosting_seo_field_badge( $post_id, $key ) {
+	$value  = trim( (string) get_post_meta( $post_id, $key, true ) );
+	$source = goede_hosting_seo_sources( $post_id )[ $key ] ?? '';
+	if ( '' === $value ) {
+		list( $text, $color ) = array( __( 'Automatisch', 'goede-hosting' ), '#50575e' );
+	} elseif ( 0 === strpos( $source, 'import:' ) ) {
+		/* translators: %s: Yoast SEO or Rank Math. */
+		list( $text, $color ) = array( sprintf( __( 'Geïmporteerd (%s)', 'goede-hosting' ), 'import:yoast' === $source ? 'Yoast' : 'Rank Math' ), '#6b3fa0' );
+	} elseif ( 'pakket' === $source ) {
+		list( $text, $color ) = array( __( 'Uit inhoudspakket', 'goede-hosting' ), '#6b3fa0' );
+	} elseif ( 0 === strpos( $source, 'auto:' ) ) {
+		list( $text, $color ) = array( __( 'Automatische tekst overgenomen', 'goede-hosting' ), '#50575e' );
+	} else {
+		list( $text, $color ) = array( __( 'Zelf ingevuld', 'goede-hosting' ), '#135e96' );
+	}
+	return '<span style="display:block;margin-top:2px;font-size:11px;color:' . esc_attr( $color ) . '">' . esc_html( $text ) . '</span>';
 }

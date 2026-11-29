@@ -1,0 +1,170 @@
+<?php
+/**
+ * Tests for the pure functions of the SEO module (no WordPress needed).
+ *
+ *     php tests/php/run.php
+ *
+ * Exits with 1 when a test fails. Fixtures shared with the JS tests live in
+ * tests/fixtures/ (so PHP and JS measure and fill the same way).
+ *
+ * @package GoedeHosting
+ */
+
+// phpcs:disable -- test code.
+
+require __DIR__ . '/bootstrap.php';
+$seo = dirname( __DIR__, 2 ) . '/includes/seo/';
+require $seo . 'lib/text.php';
+require $seo . 'lib/paths.php';
+require $seo . 'lib/store.php';
+require $seo . 'meta.php';
+require $seo . 'schema/schema.php';
+require $seo . 'import.php';
+require $seo . 'redirects/admin.php';
+require dirname( __DIR__, 2 ) . '/includes/contact-form/client-ip.php';
+require $seo . 'search-console/api.php';
+
+$failed = 0;
+$passed = 0;
+function check( $name, $actual, $expected ) {
+	global $failed, $passed;
+	if ( $actual === $expected ) {
+		++$passed;
+		return;
+	}
+	++$failed;
+	echo "FAIL  $name\n  expected: " . var_export( $expected, true ) . "\n  actual:   " . var_export( $actual, true ) . "\n";
+}
+
+// --- Templates and lengths ---------------------------------------------------
+check( 'fill: title template', goede_hosting_seo_fill( '{titel} {scheiding} {sitenaam}', array( 'titel' => 'Contact' ) ), 'Contact · Goede Hosting' );
+check( 'fill: empty slogan leaves no dangling separator', goede_hosting_seo_fill( '{sitenaam} {scheiding} {slogan}' ), 'Goede Hosting' );
+check( 'fill: unknown variables disappear', goede_hosting_seo_fill( '{titel} {onbekend}', array( 'titel' => 'A' ) ), 'A' );
+check( 'trim: short text unchanged', goede_hosting_seo_trim( 'Korte tekst.', 155 ), 'Korte tekst.' );
+check( 'trim: ends at a sentence', goede_hosting_seo_trim( 'Eerste zin is hier lang genoeg om te tellen. Tweede zin gaat nog veel verder door en is te lang.', 60 ), 'Eerste zin is hier lang genoeg om te tellen.' );
+check( 'trim: cuts at a word with an ellipsis', goede_hosting_seo_trim( 'een twee drie vier vijf zes zeven acht negen tien', 30 ), 'een twee drie vier vijf zes…' );
+check( 'word count: accents count as letters', goede_hosting_seo_word_count( '<p>Één twee drieën</p>' ), 3 );
+
+$fixture = json_decode( (string) file_get_contents( dirname( __DIR__ ) . '/fixtures/title-width.json' ), true );
+check( 'width table: PHP and fixture are the same', json_decode( json_encode( goede_hosting_seo_width_table() ), true ), $fixture['table'] ); // Through JSON: 10.0 and 10 are the same there.
+foreach ( $fixture['cases'] as $case ) {
+	check( 'title width: ' . $case['text'], round( goede_hosting_seo_title_width( $case['text'] ), 1 ), (float) $case['width'] );
+}
+
+// --- Paths --------------------------------------------------------------------
+check( 'path: full URL of this site', goede_hosting_redirect_normalize( 'https://example.org/Diensten/seo/?x=1' ), '/Diensten/seo?x=1' );
+check( 'path: double slashes and trailing slash', goede_hosting_redirect_normalize( '//a//b/' ), '//a//b/' ); // Another site (protocol-relative).
+check( 'path: plain path', goede_hosting_redirect_normalize( 'oude-pagina//sub/' ), '/oude-pagina/sub' );
+check( 'path: another site stays as it is', goede_hosting_redirect_normalize( 'https://other.example/x' ), 'https://other.example/x' );
+check( 'path: decoded', goede_hosting_redirect_normalize( '/caf%C3%A9/' ), '/café' );
+check( 'external: protocol-relative', goede_hosting_seo_is_external( '//evil.example' ), true );
+check( 'external: path', goede_hosting_seo_is_external( '/contact/' ), false );
+
+// --- Settings store -------------------------------------------------------------
+$defaults = array(
+	'sep'     => '·',
+	'titles'  => array(
+		'home'   => '{sitenaam}',
+		'single' => '{titel}',
+	),
+	'exclude' => array(),
+	'llms'    => true,
+);
+check(
+	'diff: only what differs is stored',
+	goede_hosting_seo_settings_diff(
+		array(
+			'sep'     => '|',
+			'titles'  => array(
+				'home'   => '{sitenaam}',
+				'single' => 'Eigen {titel}',
+			),
+			'exclude' => array( 'post_type:post' ),
+			'llms'    => true,
+		),
+		$defaults
+	),
+	array(
+		'sep'     => '|',
+		'titles'  => array( 'single' => 'Eigen {titel}' ),
+		'exclude' => array( 'post_type:post' ),
+	)
+);
+check( 'diff: all defaults store nothing', goede_hosting_seo_settings_diff( $defaults, $defaults ), array() );
+check( 'to input: stored list becomes form map', goede_hosting_seo_settings_to_input( array( 'exclude' => array( 'post_type:post' ) ) ), array( 'exclude' => array( 'post' => 1 ) ) );
+check( 'to input: form map stays', goede_hosting_seo_settings_to_input( array( 'exclude' => array( 'page' => '1' ) ) ), array( 'exclude' => array( 'page' => 1 ) ) );
+
+// --- Visitor IP behind proxies --------------------------------------------------
+$cf = GOEDE_HOSTING_CLOUDFLARE_RANGES;
+check( 'ip range: IPv4 inside', goede_hosting_ip_in_range( '104.16.5.9', '104.16.0.0/13' ), true );
+check( 'ip range: IPv4 just outside', goede_hosting_ip_in_range( '104.24.0.1', '104.16.0.0/13' ), false );
+check( 'ip range: IPv6 /29', goede_hosting_ip_in_range( '2a06:98c7::1', '2a06:98c0::/29' ), true );
+check( 'ip range: IPv6 outside /29', goede_hosting_ip_in_range( '2a06:98c8::1', '2a06:98c0::/29' ), false );
+check( 'ip range: v4 never matches v6', goede_hosting_ip_in_range( '1.2.3.4', '2400:cb00::/32' ), false );
+check( 'client ip: Cloudflare recognised without config', goede_hosting_pick_client_ip( '162.158.1.1', '198.51.100.7', '', $cf, $cf ), '198.51.100.7' );
+check( 'client ip: fake CF header from a normal address ignored', goede_hosting_pick_client_ip( '198.51.100.9', '1.1.1.1', '', $cf, $cf ), '198.51.100.9' );
+check( 'client ip: proxy header ignored from an untrusted address', goede_hosting_pick_client_ip( '198.51.100.9', '', '1.1.1.1', $cf, $cf ), '198.51.100.9' );
+check( 'client ip: load balancer in the network, last untrusted entry wins', goede_hosting_pick_client_ip( '10.0.0.2', '', '6.6.6.6, 198.51.100.7, 10.0.0.1', $cf, $cf ), '198.51.100.7' );
+check( 'client ip: own trusted proxy', goede_hosting_pick_client_ip( '203.0.113.5', '', '198.51.100.7', $cf, array_merge( array( '203.0.113.0/24' ), $cf ) ), '198.51.100.7' );
+
+// --- Search Console ------------------------------------------------------------------
+check( 'gsc: domain property first, then the URL prefix, other sites left out', goede_hosting_gsc_sort_properties( array( 'https://example.org/', 'https://other.example/', 'sc-domain:example.org', 'http://www.example.org/' ), 'https://example.org/' ), array( 'sc-domain:example.org', 'https://example.org/', 'http://www.example.org/' ) );
+check( 'gsc: path of a page', goede_hosting_gsc_path( 'https://example.org/contact/?a=1' ), '/contact/?a=1' );
+check( 'gsc: home page', goede_hosting_gsc_path( 'https://example.org' ), '/' );
+check( 'gsc: numbers rounded, CTR in percent', goede_hosting_gsc_numbers( array( 'clicks' => 3, 'impressions' => 120, 'ctr' => 0.025, 'position' => 8.456 ) ), array( 3, 120, 2.5, 8.5 ) );
+
+// --- Schema helpers ----------------------------------------------------------------
+$invalid = array();
+$hours   = goede_hosting_seo_parse_hours( "ma-vr 09:00-17:00\nza 10.00-14.00\nzondag dicht", $invalid );
+check( 'hours: two rules', count( $hours ), 2 );
+check( 'hours: weekdays', $hours[0]['dayOfWeek'], array( 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday' ) );
+check( 'hours: dot as time separator', $hours[1]['opens'], '10:00' );
+check( 'hours: unreadable line reported', $invalid, array( 'zondag dicht' ) );
+$special = goede_hosting_seo_parse_special_hours( "25-12 gesloten\nOudjaarsdag: 31-12 09:00-14:00\n27-12 t/m 02-01 dicht\n01-03-2026 gesloten\n11-11 gesloten\n30-02 gesloten\nkerst", $invalid, '2026-11-29' );
+check( 'special hours: past dated line dropped, four kept', count( $special ), 4 );
+check( 'special hours: closed all day', array( $special[0]['opens'], $special[0]['closes'], $special[0]['validFrom'], $special[0]['validThrough'] ), array( '00:00', '00:00', '2026-12-25', '2026-12-25' ) );
+check( 'special hours: name before the date, own hours', array( $special[1]['opens'], $special[1]['closes'], $special[1]['validFrom'] ), array( '09:00', '14:00', '2026-12-31' ) );
+check( 'special hours: period into the next year', array( $special[2]['validFrom'], $special[2]['validThrough'] ), array( '2026-12-27', '2027-01-02' ) );
+check( 'special hours: no year and past this year means next year', $special[3]['validFrom'], '2027-11-11' );
+check( 'special hours: unreadable and impossible dates reported', $invalid, array( '30-02 gesloten', 'kerst' ) );
+check( 'city: Dutch postal code', goede_hosting_seo_split_city( '6546 VD Nijmegen' ), array( 'postal' => '6546 VD', 'city' => 'Nijmegen' ) );
+check( 'city: Belgian postal code', goede_hosting_seo_split_city( '9000 Gent' ), array( 'postal' => '9000', 'city' => 'Gent' ) );
+
+// --- Keyphrase suggestion ------------------------------------------------------------
+check( 'keyphrase: from title', goede_hosting_seo_suggest_keyphrase( 'De beste webhosting van Nijmegen voor jou' ), 'beste webhosting van nijmegen' );
+check( 'keyphrase: punctuation goes', goede_hosting_seo_suggest_keyphrase( 'Contact & route!' ), 'contact route' );
+
+// --- Import --------------------------------------------------------------------------
+check( 'yoast vars', goede_hosting_seo_import_vars( '%%title%% %%sep%% %%sitename%% %%onbekend%%', 'yoast' ), '{titel} {scheiding} {sitenaam}' );
+check( 'rank math vars', goede_hosting_seo_import_vars( '%title% %sep% %sitename%', 'rankmath' ), '{titel} {scheiding} {sitenaam}' );
+check( 'import regex: leading slash added', goede_hosting_seo_import_regex( '^blog/(.*)' ), '^/blog/(.*)' );
+check( 'import regex: slash kept', goede_hosting_seo_import_regex( '^/ok' ), '^/ok' );
+check( 'import array: never an object (object injection)', goede_hosting_seo_import_array( 'O:8:"stdClass":0:{}' ), array() );
+check( 'import array: plain array read', goede_hosting_seo_import_array( 'a:1:{i:0;s:7:"noindex";}' ), array( 'noindex' ) );
+
+// --- Redirect import formats -------------------------------------------------------------
+$rows = goede_hosting_redirect_parse_import(
+	implode(
+		"\n",
+		array(
+			'oud,nieuw,code',
+			'/csv-oud,/csv-nieuw/,302',
+			'Redirect 301 /apache-oud /apache-nieuw/',
+			'RedirectMatch 301 ^/am/(.*)$ /am-nieuw/$1',
+			'Redirect gone /weg',
+			'RewriteRule ^rw-oud/?$ /rw-nieuw/ [R=301,L]',
+			'RewriteRule ^intern$ /index.php [L]',
+			'rewrite ^/ng-oud$ /ng-nieuw/ permanent;',
+			'location = /ng2 { return 301 /ng2-nieuw/; }',
+		)
+	)
+);
+check( 'import: rows found (header and internal rewrite skipped)', count( $rows ), 7 );
+check( 'import: CSV', $rows[0], array( 'source' => '/csv-oud', 'target' => '/csv-nieuw/', 'code' => 302, 'regex' => false ) );
+check( 'import: RedirectMatch is a pattern', $rows[2]['regex'], true );
+check( 'import: gone is 410', $rows[3]['code'], 410 );
+check( 'import: simple RewriteRule becomes an address', array( $rows[4]['source'], $rows[4]['regex'] ), array( '/rw-oud', false ) );
+check( 'import: nginx location', $rows[6]['source'], '/ng2' );
+
+echo "\n$passed passed, $failed failed\n";
+exit( $failed ? 1 : 0 );

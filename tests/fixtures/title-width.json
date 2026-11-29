@@ -1,0 +1,55 @@
+{
+    "_readme": "Shared by tests\/php\/run.php and tests\/js\/analysis.test.mjs: PHP (goede_hosting_seo_width_table) and JS (titleWidth) must give these widths.",
+    "table": {
+        "groups": [
+            [
+                4.4,
+                "il.,;:!|'"
+            ],
+            [
+                5.6,
+                " fjtrI·\/()[]-"
+            ],
+            [
+                10,
+                "cksvxyzJ"
+            ],
+            [
+                14.4,
+                "wCDGHNOQU"
+            ],
+            [
+                16.7,
+                "mM"
+            ],
+            [
+                18.9,
+                "W—"
+            ]
+        ],
+        "upper": 13.3,
+        "other": 11.1
+    },
+    "cases": [
+        {
+            "text": "Contact · Goede Hosting",
+            "width": 217.8
+        },
+        {
+            "text": "Webhosting in Nijmegen — snel en persoonlijk",
+            "width": 413.3
+        },
+        {
+            "text": "WWW MMM iii",
+            "width": 131.2
+        },
+        {
+            "text": "Extra diensten | Goede Hosting",
+            "width": 274.4
+        },
+        {
+            "text": "Één café, (ja) [nee]",
+            "width": 166.9
+        }
+    ]
+}

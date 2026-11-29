@@ -34,6 +34,142 @@ function goede_hosting_seo_post_fields() {
 		'_gh_seo_schema'    => 'string',
 		'_gh_seo_keyphrase' => 'string',
 		'_gh_seo_profile'   => 'string',
+		'_gh_seo_src'       => 'string',
+	);
+}
+
+/**
+ * Where the values of a post came from, for the fields that were not typed by a
+ * user: key => "import:yoast", "import:rankmath", "pakket" or "auto:<hash>" (a
+ * copied automatic text). A field without a marker and with a value is the
+ * user's own; an empty field is automatic.
+ *
+ * @param int    $id   Object ID.
+ * @param string $kind 'post' or 'term'.
+ * @return array<string, string>
+ */
+function goede_hosting_seo_sources( $id, $kind = 'post' ) {
+	$raw  = 'post' === $kind ? get_post_meta( $id, '_gh_seo_src', true ) : get_term_meta( $id, '_gh_seo_src', true );
+	$data = json_decode( (string) $raw, true );
+	return is_array( $data ) ? $data : array();
+}
+
+/**
+ * Records (or clears, with '') where a field's value came from.
+ *
+ * @param int    $id     Object ID.
+ * @param string $key    Meta key.
+ * @param string $source Source marker, '' to clear.
+ * @param string $kind   'post' or 'term'.
+ */
+function goede_hosting_seo_set_source( $id, $key, $source, $kind = 'post' ) {
+	$sources = goede_hosting_seo_sources( $id, $kind );
+	if ( '' === $source ) {
+		unset( $sources[ $key ] );
+	} else {
+		$sources[ $key ] = $source;
+	}
+	$value = $sources ? wp_json_encode( $sources ) : '';
+	if ( 'post' === $kind ) {
+		'' === $value ? delete_post_meta( $id, '_gh_seo_src' ) : update_post_meta( $id, '_gh_seo_src', $value );
+	} else {
+		'' === $value ? delete_term_meta( $id, '_gh_seo_src' ) : update_term_meta( $id, '_gh_seo_src', $value );
+	}
+}
+
+/**
+ * SEO fields of a page from a content package ("seo" per page in manifest.json):
+ * title, description, keyphrases (string or list), social title and description.
+ * Only empty fields are filled unless overwriting; they are marked "pakket".
+ * The admin-only fields (noindex, canonical …) are never taken from a package.
+ *
+ * @param int   $post_id   Post ID.
+ * @param array $fields    Fields from the package.
+ * @param bool  $overwrite Overwrite existing values.
+ * @return int Number of fields set.
+ */
+function goede_hosting_seo_apply_page_fields( $post_id, $fields, $overwrite = false ) {
+	$map  = array(
+		'title'          => '_gh_seo_title',
+		'description'    => '_gh_seo_desc',
+		'keyphrase'      => '_gh_seo_keyphrase',
+		'keyphrases'     => '_gh_seo_keyphrase',
+		'og_title'       => '_gh_seo_og_title',
+		'og_description' => '_gh_seo_og_desc',
+	);
+	$done = 0;
+	foreach ( $map as $name => $key ) {
+		if ( ! isset( $fields[ $name ] ) ) {
+			continue;
+		}
+		$value = is_array( $fields[ $name ] ) ? implode( "\n", array_map( 'strval', array_filter( $fields[ $name ], 'is_scalar' ) ) ) : ( is_scalar( $fields[ $name ] ) ? (string) $fields[ $name ] : '' );
+		$clean = call_user_func( goede_hosting_seo_sanitizer( $key ), $value );
+		if ( '' === $clean || ( ! $overwrite && '' !== (string) get_post_meta( $post_id, $key, true ) ) ) {
+			continue;
+		}
+		update_post_meta( $post_id, $key, $clean );
+		goede_hosting_seo_set_source( $post_id, $key, 'pakket' );
+		++$done;
+	}
+	return $done;
+}
+
+/**
+ * A keyphrase suggestion from a title: lower case, at most four words, without
+ * small words at the ends. Used when a page has no keyphrase of its own.
+ *
+ * @param string $title Title.
+ * @return string
+ */
+function goede_hosting_seo_suggest_keyphrase( $title ) {
+	$words = preg_split( '/\s+/u', trim( (string) preg_replace( '/[^\p{L}\p{N}\s-]+/u', ' ', mb_strtolower( wp_strip_all_tags( (string) $title ) ) ) ) );
+	$stop  = array( 'de', 'het', 'een', 'en', 'van', 'voor', 'met', 'over', 'bij', 'je', 'jouw', 'uw', 'onze', 'ons', 'in', 'op' );
+	$words = array_values( array_filter( (array) $words, 'strlen' ) );
+	while ( $words && in_array( $words[0], $stop, true ) ) {
+		array_shift( $words );
+	}
+	while ( $words && in_array( end( $words ), $stop, true ) ) {
+		array_pop( $words );
+	}
+	return implode( ' ', array_slice( $words, 0, 4 ) );
+}
+
+/**
+ * The automatic keyphrase of a post: from its title; for a front page called
+ * "Home" or "Start", from the site's tagline or name instead.
+ *
+ * @param WP_Post     $post  Post.
+ * @param string|null $title Title to use instead of the saved one (editor).
+ * @return string
+ */
+function goede_hosting_seo_auto_keyphrase( $post, $title = null ) {
+	$title = null === $title ? (string) get_the_title( $post ) : (string) $title;
+	$front = 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_on_front' ) === $post->ID;
+	if ( $front && in_array( mb_strtolower( trim( $title ) ), array( '', 'home', 'homepage', 'start', 'welkom', 'voorpagina' ), true ) ) {
+		$tagline = wp_specialchars_decode( (string) get_bloginfo( 'description' ), ENT_QUOTES );
+		$title   = '' !== trim( $tagline ) ? $tagline : wp_specialchars_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES );
+	}
+	return goede_hosting_seo_suggest_keyphrase( $title );
+}
+
+/**
+ * The keyphrases of a post: its own, else the automatic one from the title.
+ *
+ * @param WP_Post $post Post.
+ * @return array{phrases: string[], automatic: bool}
+ */
+function goede_hosting_seo_keyphrases( $post ) {
+	$own = array_values( array_filter( array_map( 'trim', explode( "\n", (string) get_post_meta( $post->ID, '_gh_seo_keyphrase', true ) ) ), 'strlen' ) );
+	if ( $own ) {
+		return array(
+			'phrases'   => $own,
+			'automatic' => false,
+		);
+	}
+	$auto = goede_hosting_seo_auto_keyphrase( $post );
+	return array(
+		'phrases'   => '' !== $auto ? array( $auto ) : array(),
+		'automatic' => true,
 	);
 }
 
@@ -54,6 +190,16 @@ function goede_hosting_seo_advanced_fields() {
  */
 function goede_hosting_seo_can_advanced() {
 	return current_user_can( (string) apply_filters( 'goede_hosting_seo_advanced_capability', 'manage_options' ) );
+}
+
+/**
+ * Whether a given user may change the advanced SEO fields.
+ *
+ * @param int $user_id User ID.
+ * @return bool
+ */
+function goede_hosting_seo_user_can_advanced( $user_id ) {
+	return $user_id > 0 && user_can( $user_id, (string) apply_filters( 'goede_hosting_seo_advanced_capability', 'manage_options' ) );
 }
 
 /**
@@ -82,7 +228,7 @@ function goede_hosting_seo_profile( $post ) {
 	}
 	$light = in_array( $post->post_name, goede_hosting_seo_light_slugs(), true )
 		|| (int) get_option( 'wp_page_for_privacy_policy' ) === $post->ID
-		|| 'ContactPage' === get_post_meta( $post->ID, '_gh_seo_schema', true );
+		|| 'ContactPage' === goede_hosting_seo_page_type( $post );
 	return $light ? 'light' : 'full';
 }
 
@@ -100,7 +246,7 @@ function goede_hosting_seo_register_meta() {
 					'single'            => true,
 					'default'           => 'boolean' === $kind ? false : ( 'integer' === $kind ? 0 : '' ),
 					// Keyphrases are a site's own strategy: only in the editor (edit context), not public.
-					'show_in_rest'      => '_gh_seo_keyphrase' === $key ? array( 'schema' => array( 'context' => array( 'edit' ) ) ) : true,
+					'show_in_rest'      => in_array( $key, array( '_gh_seo_keyphrase', '_gh_seo_src' ), true ) ? array( 'schema' => array( 'context' => array( 'edit' ) ) ) : true,
 					'sanitize_callback' => goede_hosting_seo_sanitizer( $key ),
 					'auth_callback'     => function ( $allowed, $meta_key, $post_id ) {
 						if ( in_array( $meta_key, goede_hosting_seo_advanced_fields(), true ) && ! goede_hosting_seo_can_advanced() ) {
@@ -145,6 +291,17 @@ function goede_hosting_seo_sanitizer( $key ) {
 			return 'rest_sanitize_boolean';
 		case '_gh_seo_og_image':
 			return 'absint';
+		case '_gh_seo_src':
+			return function ( $value ) {
+				$data = json_decode( (string) $value, true );
+				$out  = array();
+				foreach ( is_array( $data ) ? $data : array() as $key => $source ) {
+					if ( is_string( $key ) && 0 === strpos( $key, '_gh_seo_' ) && preg_match( '/^(import:(yoast|rankmath)|pakket|auto:[a-f0-9]{8})$/', (string) $source ) ) {
+						$out[ $key ] = (string) $source;
+					}
+				}
+				return $out ? wp_json_encode( $out ) : '';
+			};
 		case '_gh_seo_profile':
 			return function ( $value ) {
 				return in_array( (string) $value, array( 'light', 'full' ), true ) ? (string) $value : '';
@@ -187,35 +344,8 @@ function goede_hosting_seo_sanitizer( $key ) {
  * @return string Plain text, at most ~155 characters.
  */
 function goede_hosting_seo_auto_description( $post ) {
-	return goede_hosting_seo_auto_from_html( (string) do_blocks( (string) $post->post_content ), (string) $post->post_excerpt );
-}
-
-/**
- * Automatic description from rendered HTML (or the excerpt when there is one).
- *
- * @param string $html    Rendered content.
- * @param string $excerpt Excerpt.
- * @return string
- */
-function goede_hosting_seo_auto_from_html( $html, $excerpt = '' ) {
-	if ( '' !== trim( (string) $excerpt ) ) {
-		return goede_hosting_seo_trim( $excerpt );
-	}
-	$html = (string) preg_replace( '#<(nav|form|script|style|figure|header|h[1-6])\b[^>]*>.*?</\1>#is', ' ', $html );
-	preg_match_all( '#<p\b[^>]*>(.*?)</p>#is', $html, $m );
-	$text = '';
-	foreach ( $m[1] as $paragraph ) {
-		$paragraph = trim( wp_strip_all_tags( strip_shortcodes( $paragraph ) ) );
-		if ( mb_strlen( $paragraph ) < 30 ) {
-			// Too short to describe a page (labels, notes, button texts).
-			continue;
-		}
-		$text .= ' ' . $paragraph;
-		if ( mb_strlen( $text ) > 160 ) {
-			break;
-		}
-	}
-	return goede_hosting_seo_trim( html_entity_decode( $text, ENT_QUOTES, 'UTF-8' ) );
+	// The same rendering as the editor's analysis, so both show the same text.
+	return goede_hosting_seo_auto_from_html( goede_hosting_seo_render( $post ), (string) $post->post_excerpt );
 }
 
 /**
@@ -307,12 +437,26 @@ function goede_hosting_seo_save_term( $term_id ) {
 	}
 	$title = isset( $_POST['gh_seo_title'] ) ? mb_substr( sanitize_text_field( wp_unslash( $_POST['gh_seo_title'] ) ), 0, 200 ) : '';
 	$desc  = isset( $_POST['gh_seo_desc'] ) ? mb_substr( sanitize_textarea_field( wp_unslash( $_POST['gh_seo_desc'] ) ), 0, 400 ) : '';
-	update_term_meta( $term_id, '_gh_seo_title', $title );
-	update_term_meta( $term_id, '_gh_seo_desc', $desc );
-	if ( isset( $_POST['gh_seo_noindex'] ) ) {
-		update_term_meta( $term_id, '_gh_seo_noindex', '1' );
-	} else {
-		delete_term_meta( $term_id, '_gh_seo_noindex' );
+	foreach ( array(
+		'_gh_seo_title' => $title,
+		'_gh_seo_desc'  => $desc,
+	) as $key => $value ) {
+		$old = (string) get_term_meta( $term_id, $key, true );
+		if ( '' === $value ) {
+			delete_term_meta( $term_id, $key );
+		} else {
+			update_term_meta( $term_id, $key, $value );
+		}
+		if ( $old !== $value ) {
+			goede_hosting_seo_set_source( $term_id, $key, '', 'term' ); // Changed by hand: own value now.
+		}
+	}
+	if ( goede_hosting_seo_can_advanced() ) {
+		if ( isset( $_POST['gh_seo_noindex'] ) ) {
+			update_term_meta( $term_id, '_gh_seo_noindex', '1' );
+		} else {
+			delete_term_meta( $term_id, '_gh_seo_noindex' );
+		}
 	}
 }
 add_action( 'edited_term', 'goede_hosting_seo_save_term' );
@@ -349,6 +493,9 @@ function goede_hosting_seo_editor_assets() {
 				'homeUrl'      => home_url( '/' ),
 				'defaultImage' => $image['url'] ?? '',
 				'pageTypes'    => goede_hosting_seo_page_types(),
+				'analysis'     => function_exists( 'goede_hosting_seo_analysis_routes' ),
+				'limits'       => goede_hosting_seo_limits(),
+				'widthTable'   => goede_hosting_seo_width_table(),
 				'advanced'     => goede_hosting_seo_can_advanced(),
 				'lightSlugs'   => goede_hosting_seo_light_slugs(),
 				'privacyId'    => (int) get_option( 'wp_page_for_privacy_policy' ),
@@ -359,3 +506,69 @@ function goede_hosting_seo_editor_assets() {
 	);
 }
 add_action( 'enqueue_block_editor_assets', 'goede_hosting_seo_editor_assets' );
+
+/**
+ * Page types that can be chosen per page (editor panel SEO).
+ *
+ * @return array<string, string> schema.org type => label ('' = automatic).
+ */
+function goede_hosting_seo_page_types() {
+	return array(
+		''               => __( 'Automatisch', 'goede-hosting' ),
+		'WebPage'        => __( 'Gewone pagina', 'goede-hosting' ),
+		'AboutPage'      => __( 'Over ons', 'goede-hosting' ),
+		'ContactPage'    => __( 'Contact', 'goede-hosting' ),
+		'FAQPage'        => __( 'Veelgestelde vragen', 'goede-hosting' ),
+		'CollectionPage' => __( 'Overzicht', 'goede-hosting' ),
+	);
+}
+
+/**
+ * The page type of a post: chosen per page, else recognised from its address or
+ * content (contact page, about page, FAQ with at least three questions).
+ *
+ * @param WP_Post $post     Post.
+ * @param string  $fallback Type when nothing is recognised.
+ * @return string schema.org type.
+ */
+function goede_hosting_seo_page_type( $post, $fallback = 'WebPage' ) {
+	$own = (string) get_post_meta( $post->ID, '_gh_seo_schema', true );
+	if ( '' !== $own && array_key_exists( $own, goede_hosting_seo_page_types() ) ) {
+		return $own;
+	}
+	$auto = goede_hosting_seo_page_type_auto( $post );
+	return '' !== $auto ? $auto : $fallback;
+}
+
+/**
+ * The recognised page type ('' when nothing fits).
+ *
+ * @param WP_Post     $post    Post.
+ * @param string|null $slug    Address to use instead of the saved one (editor).
+ * @param string|null $content Content to use instead of the saved one (editor).
+ * @return string
+ */
+function goede_hosting_seo_page_type_auto( $post, $slug = null, $content = null ) {
+	$slug    = null === $slug ? (string) $post->post_name : (string) $slug;
+	$content = null === $content ? (string) $post->post_content : (string) $content;
+	$slugs   = (array) apply_filters(
+		'goede_hosting_seo_page_type_slugs',
+		array(
+			'ContactPage' => array( 'contact', 'contact-opnemen', 'neem-contact-op', 'contactgegevens' ),
+			'AboutPage'   => array( 'over-ons', 'over', 'over-mij', 'wie-zijn-wij', 'about', 'about-us', 'ons-team', 'team' ),
+			'FAQPage'     => array( 'faq', 'veelgestelde-vragen', 'vragen' ),
+		)
+	);
+	foreach ( $slugs as $type => $list ) {
+		if ( in_array( $slug, (array) $list, true ) ) {
+			return $type;
+		}
+	}
+	if ( preg_match( '#<!-- wp:(goede-hosting/(contact-form|formulier)|goedehosting/contact-form)\b#', $content ) ) {
+		return 'ContactPage';
+	}
+	if ( substr_count( $content, '<!-- wp:details' ) >= 3 ) {
+		return 'FAQPage';
+	}
+	return '';
+}

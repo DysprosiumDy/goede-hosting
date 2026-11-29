@@ -50,6 +50,25 @@ function goede_hosting_seo_import_vars( $text, $source ) {
 }
 
 /**
+ * A stored array from another plugin, without ever creating objects: post meta
+ * of other plugins can be written by Authors (custom fields), so a serialized
+ * string is only read as plain data.
+ *
+ * @param mixed $value Meta value.
+ * @return array
+ */
+function goede_hosting_seo_import_array( $value ) {
+	if ( is_array( $value ) ) {
+		return $value;
+	}
+	if ( is_string( $value ) && is_serialized( $value ) ) {
+		$data = @unserialize( trim( $value ), array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize, WordPress.PHP.NoSilencedErrors.Discouraged -- no classes allowed; invalid data gives false.
+		return is_array( $data ) ? $data : array();
+	}
+	return array();
+}
+
+/**
  * Yoast and Rank Math store patterns without the leading slash ("^blog/(.*)");
  * ours are matched against "/blog/…".
  *
@@ -105,10 +124,17 @@ function goede_hosting_seo_import_sources() {
  * @param string $key       Our meta key.
  * @param mixed  $value     Value.
  * @param bool   $overwrite Overwrite existing values.
+ * @param string $source    Source marker (import:yoast …), shown with the value.
  * @return bool Whether something was written.
  */
-function goede_hosting_seo_import_set( $kind, $id, $key, $value, $overwrite ) {
+function goede_hosting_seo_import_set( $kind, $id, $key, $value, $overwrite, $source = '' ) {
 	if ( '' === $value || null === $value || false === $value || 0 === $value ) {
+		return false;
+	}
+	// A title that is just this site's own template would freeze a copy of the
+	// automatic title: leave it empty (automatic) instead.
+	$templates = goede_hosting_seo_settings()['titles'];
+	if ( in_array( $key, array( '_gh_seo_title', '_gh_seo_og_title' ), true ) && in_array( trim( (string) $value ), array( $templates['single'], $templates['term'], '{titel}' ), true ) ) {
 		return false;
 	}
 	$current = 'post' === $kind ? get_post_meta( $id, $key, true ) : get_term_meta( $id, $key, true );
@@ -123,6 +149,9 @@ function goede_hosting_seo_import_set( $kind, $id, $key, $value, $overwrite ) {
 		update_post_meta( $id, $key, $clean );
 	} else {
 		update_term_meta( $id, $key, $clean );
+	}
+	if ( '' !== $source ) {
+		goede_hosting_seo_set_source( $id, $key, $source, $kind );
 	}
 	return true;
 }
@@ -147,134 +176,29 @@ function goede_hosting_seo_import_run( $source, $overwrite ) {
 		if ( ! in_array( get_post_type( $id ), goede_hosting_seo_post_types(), true ) ) {
 			continue;
 		}
-		$get = function ( $key ) use ( $id ) {
-			return (string) get_post_meta( $id, $key, true );
-		};
-		if ( 'yoast' === $source ) {
-			$keyphrases = array( $get( '_yoast_wpseo_focuskw' ) );
-			$more       = json_decode( $get( '_yoast_wpseo_focuskeywords' ), true );
-			foreach ( is_array( $more ) ? $more : array() as $extra ) {
-				$keyphrases[] = (string) ( $extra['keyword'] ?? '' );
+		$values = goede_hosting_seo_import_post_values( $source, $id );
+		// noindex, nofollow, canonical and page type are admin-only here; the other
+		// plugin may have let the post's author set them (or the author typed them
+		// as custom fields), so they only come along when that author could set them now.
+		if ( ! goede_hosting_seo_user_can_advanced( (int) get_post_field( 'post_author', $id ) ) ) {
+			foreach ( goede_hosting_seo_advanced_fields() as $advanced ) {
+				unset( $values[ $advanced ] );
 			}
-			$values = array(
-				'_gh_seo_title'     => goede_hosting_seo_import_vars( $get( '_yoast_wpseo_title' ), 'yoast' ),
-				'_gh_seo_desc'      => goede_hosting_seo_import_vars( $get( '_yoast_wpseo_metadesc' ), 'yoast' ),
-				'_gh_seo_keyphrase' => implode( "\n", array_filter( array_map( 'trim', $keyphrases ) ) ),
-				'_gh_seo_noindex'   => '1' === $get( '_yoast_wpseo_meta-robots-noindex' ),
-				'_gh_seo_nofollow'  => '1' === $get( '_yoast_wpseo_meta-robots-nofollow' ),
-				'_gh_seo_canonical' => $get( '_yoast_wpseo_canonical' ),
-				'_gh_seo_og_title'  => goede_hosting_seo_import_vars( $get( '_yoast_wpseo_opengraph-title' ), 'yoast' ),
-				'_gh_seo_og_desc'   => goede_hosting_seo_import_vars( $get( '_yoast_wpseo_opengraph-description' ), 'yoast' ),
-				'_gh_seo_og_image'  => (int) $get( '_yoast_wpseo_opengraph-image-id' ),
-				'_gh_seo_schema'    => $get( '_yoast_wpseo_schema_page_type' ),
-			);
-		} else {
-			$robots = maybe_unserialize( get_post_meta( $id, 'rank_math_robots', true ) );
-			$robots = is_array( $robots ) ? $robots : array();
-			$values = array(
-				'_gh_seo_title'     => goede_hosting_seo_import_vars( $get( 'rank_math_title' ), 'rankmath' ),
-				'_gh_seo_desc'      => goede_hosting_seo_import_vars( $get( 'rank_math_description' ), 'rankmath' ),
-				'_gh_seo_keyphrase' => implode( "\n", array_filter( array_map( 'trim', explode( ',', $get( 'rank_math_focus_keyword' ) ) ) ) ),
-				'_gh_seo_noindex'   => in_array( 'noindex', $robots, true ),
-				'_gh_seo_nofollow'  => in_array( 'nofollow', $robots, true ),
-				'_gh_seo_canonical' => $get( 'rank_math_canonical_url' ),
-				'_gh_seo_og_title'  => goede_hosting_seo_import_vars( $get( 'rank_math_facebook_title' ), 'rankmath' ),
-				'_gh_seo_og_desc'   => goede_hosting_seo_import_vars( $get( 'rank_math_facebook_description' ), 'rankmath' ),
-				'_gh_seo_og_image'  => (int) $get( 'rank_math_facebook_image_id' ),
-			);
 		}
 		$any = false;
 		foreach ( $values as $key => $value ) {
-			$any = goede_hosting_seo_import_set( 'post', $id, $key, $value, $overwrite ) || $any;
+			$any = goede_hosting_seo_import_set( 'post', $id, $key, $value, $overwrite, 'import:' . $source ) || $any;
 		}
 		if ( $any ) {
 			++$done['posts'];
 		}
 	}
 
-	// Terms.
-	if ( 'yoast' === $source ) {
-		$meta = get_option( 'wpseo_taxonomy_meta' );
-		foreach ( is_array( $meta ) ? $meta : array() as $taxonomy => $terms ) {
-			if ( ! is_array( $terms ) || ! in_array( $taxonomy, goede_hosting_seo_taxonomies(), true ) ) {
-				continue;
-			}
-			foreach ( $terms as $term_id => $data ) {
-				if ( ! is_array( $data ) || ! get_term( (int) $term_id, $taxonomy ) ) {
-					continue;
-				}
-				$any = goede_hosting_seo_import_set( 'term', (int) $term_id, '_gh_seo_title', goede_hosting_seo_import_vars( (string) ( $data['wpseo_title'] ?? '' ), 'yoast' ), $overwrite );
-				$any = goede_hosting_seo_import_set( 'term', (int) $term_id, '_gh_seo_desc', goede_hosting_seo_import_vars( (string) ( $data['wpseo_desc'] ?? '' ), 'yoast' ), $overwrite ) || $any;
-				if ( 'noindex' === ( $data['wpseo_noindex'] ?? '' ) ) {
-					$any = goede_hosting_seo_import_set( 'term', (int) $term_id, '_gh_seo_noindex', '1', $overwrite ) || $any;
-				}
-				if ( $any ) {
-					++$done['terms'];
-				}
-			}
-		}
-	} else {
-		$term_ids = $wpdb->get_col( "SELECT DISTINCT term_id FROM {$wpdb->termmeta} WHERE meta_key LIKE 'rank\\_math\\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- admin import.
-		foreach ( array_map( 'absint', $term_ids ) as $term_id ) {
-			$term = get_term( $term_id );
-			if ( ! $term instanceof WP_Term || ! in_array( $term->taxonomy, goede_hosting_seo_taxonomies(), true ) ) {
-				continue;
-			}
-			$robots = maybe_unserialize( get_term_meta( $term_id, 'rank_math_robots', true ) );
-			$any    = goede_hosting_seo_import_set( 'term', $term_id, '_gh_seo_title', goede_hosting_seo_import_vars( (string) get_term_meta( $term_id, 'rank_math_title', true ), 'rankmath' ), $overwrite );
-			$any    = goede_hosting_seo_import_set( 'term', $term_id, '_gh_seo_desc', goede_hosting_seo_import_vars( (string) get_term_meta( $term_id, 'rank_math_description', true ), 'rankmath' ), $overwrite ) || $any;
-			if ( is_array( $robots ) && in_array( 'noindex', $robots, true ) ) {
-				$any = goede_hosting_seo_import_set( 'term', $term_id, '_gh_seo_noindex', '1', $overwrite ) || $any;
-			}
-			if ( $any ) {
-				++$done['terms'];
-			}
-		}
-	}
+	$done['terms'] = goede_hosting_seo_import_terms( $source, $overwrite );
 
 	// Redirects.
-	$redirects = array();
-	if ( 'yoast' === $source ) {
-		$stored = get_option( 'wpseo-premium-redirects-base' );
-		foreach ( is_array( $stored ) ? $stored : array() as $r ) {
-			$regex       = 'regex' === ( $r['format'] ?? '' );
-			$origin      = (string) ( $r['origin'] ?? '' );
-			$redirects[] = array(
-				'source' => $regex ? goede_hosting_seo_import_regex( $origin ) : '/' . ltrim( $origin, '/' ),
-				'target' => (string) ( $r['url'] ?? '' ),
-				'code'   => (int) ( $r['type'] ?? 301 ),
-				'regex'  => $regex,
-			);
-		}
-	} else {
-		$table = $wpdb->prefix . 'rank_math_redirections';
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) === $table ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- admin import.
-			$rows = (array) $wpdb->get_results( "SELECT sources, url_to, header_code FROM {$table} WHERE status = 'active' LIMIT 5000", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from prefix.
-			foreach ( $rows as $row ) {
-				$sources = maybe_unserialize( $row['sources'] );
-				foreach ( is_array( $sources ) ? $sources : array() as $s ) {
-					$pattern     = (string) ( $s['pattern'] ?? '' );
-					$compare     = (string) ( $s['comparison'] ?? 'exact' );
-					$regex       = 'exact' !== $compare;
-					$quoted      = preg_quote( ltrim( $pattern, '/' ), '~' );
-					$source      = array(
-						'exact'    => '/' . ltrim( $pattern, '/' ),
-						'regex'    => goede_hosting_seo_import_regex( $pattern ),
-						'start'    => '^/' . $quoted,
-						'end'      => $quoted . '$',
-						'contains' => $quoted,
-					)[ $compare ] ?? '/' . ltrim( $pattern, '/' );
-					$redirects[] = array(
-						'source' => $source,
-						'target' => (string) $row['url_to'],
-						'code'   => (int) $row['header_code'],
-						'regex'  => $regex,
-					);
-				}
-			}
-		}
-	}
-	foreach ( $redirects as $r ) {
+	$redirects = goede_hosting_seo_import_redirect_list( $source );
+	foreach ( function_exists( 'goede_hosting_redirect_save' ) ? $redirects : array() as $r ) {
 		if ( ! $overwrite && goede_hosting_redirect_find_source( $r['regex'] ? $r['source'] : goede_hosting_redirect_normalize( $r['source'] ), $r['regex'] ) ) {
 			continue;
 		}
@@ -291,15 +215,13 @@ function goede_hosting_seo_import_run( $source, $overwrite ) {
  * Handles the import form.
  */
 function goede_hosting_seo_import_handle() {
-	if ( ! current_user_can( 'manage_options' ) ) {
-		wp_die( esc_html__( 'Je mag dit niet doen.', 'goede-hosting' ), 403 );
-	}
-	check_admin_referer( 'gh_seo_import' );
+	goede_hosting_seo_admin_guard( 'gh_seo_import' );
+	// phpcs:disable WordPress.Security.NonceVerification -- checked in goede_hosting_seo_admin_guard().
 	$source = sanitize_key( wp_unslash( $_POST['source'] ?? '' ) );
 	if ( in_array( $source, array( 'yoast', 'rankmath' ), true ) ) {
 		$done = goede_hosting_seo_import_run( $source, ! empty( $_POST['overwrite'] ) );
-		set_transient(
-			'gh_seo_import_notice_' . get_current_user_id(),
+		goede_hosting_seo_flash(
+			'overview',
 			sprintf(
 				/* translators: %s: list like "3 pagina's, 1 categorie/tag, 2 doorverwijzingen". */
 				__( 'Geïmporteerd: %s.', 'goede-hosting' ),
@@ -314,12 +236,12 @@ function goede_hosting_seo_import_handle() {
 						sprintf( _n( '%d doorverwijzing', '%d doorverwijzingen', $done['redirects'], 'goede-hosting' ), $done['redirects'] ),
 					)
 				)
-			),
-			MINUTE_IN_SECONDS
+			)
 		);
 	}
 	wp_safe_redirect( admin_url( 'admin.php?page=goede-hosting-seo-overview&tab=import' ) );
 	exit;
+	// phpcs:enable
 }
 add_action( 'admin_post_gh_seo_import', 'goede_hosting_seo_import_handle' );
 
@@ -346,4 +268,153 @@ function goede_hosting_seo_import_tab() {
 	}
 	echo '</tbody></table>';
 	echo '<p class="description">' . esc_html__( 'Variabelen worden omgezet (%%title%% en %title% worden {titel}, enzovoort). Algemene instellingen zoals het scheidingsteken stel je zelf in bij Goede Hosting > SEO.', 'goede-hosting' ) . '</p>';
+}
+
+/**
+ * The values of one post in the other plugin, as our fields.
+ *
+ * @param string $source 'yoast' or 'rankmath'.
+ * @param int    $id     Post ID.
+ * @return array<string, mixed>
+ */
+function goede_hosting_seo_import_post_values( $source, $id ) {
+	$get = function ( $key ) use ( $id ) {
+		return (string) get_post_meta( $id, $key, true );
+	};
+	if ( 'yoast' === $source ) {
+		$keyphrases = array( $get( '_yoast_wpseo_focuskw' ) );
+		$more       = json_decode( $get( '_yoast_wpseo_focuskeywords' ), true );
+		foreach ( is_array( $more ) ? $more : array() as $extra ) {
+			$keyphrases[] = (string) ( $extra['keyword'] ?? '' );
+		}
+		$values = array(
+			'_gh_seo_title'     => goede_hosting_seo_import_vars( $get( '_yoast_wpseo_title' ), 'yoast' ),
+			'_gh_seo_desc'      => goede_hosting_seo_import_vars( $get( '_yoast_wpseo_metadesc' ), 'yoast' ),
+			'_gh_seo_keyphrase' => implode( "\n", array_filter( array_map( 'trim', $keyphrases ) ) ),
+			'_gh_seo_noindex'   => '1' === $get( '_yoast_wpseo_meta-robots-noindex' ),
+			'_gh_seo_nofollow'  => '1' === $get( '_yoast_wpseo_meta-robots-nofollow' ),
+			'_gh_seo_canonical' => $get( '_yoast_wpseo_canonical' ),
+			'_gh_seo_og_title'  => goede_hosting_seo_import_vars( $get( '_yoast_wpseo_opengraph-title' ), 'yoast' ),
+			'_gh_seo_og_desc'   => goede_hosting_seo_import_vars( $get( '_yoast_wpseo_opengraph-description' ), 'yoast' ),
+			'_gh_seo_og_image'  => (int) $get( '_yoast_wpseo_opengraph-image-id' ),
+			'_gh_seo_schema'    => $get( '_yoast_wpseo_schema_page_type' ),
+		);
+	} else {
+		$robots = goede_hosting_seo_import_array( get_post_meta( $id, 'rank_math_robots', true ) );
+		$values = array(
+			'_gh_seo_title'     => goede_hosting_seo_import_vars( $get( 'rank_math_title' ), 'rankmath' ),
+			'_gh_seo_desc'      => goede_hosting_seo_import_vars( $get( 'rank_math_description' ), 'rankmath' ),
+			'_gh_seo_keyphrase' => implode( "\n", array_filter( array_map( 'trim', explode( ',', $get( 'rank_math_focus_keyword' ) ) ) ) ),
+			'_gh_seo_noindex'   => in_array( 'noindex', $robots, true ),
+			'_gh_seo_nofollow'  => in_array( 'nofollow', $robots, true ),
+			'_gh_seo_canonical' => $get( 'rank_math_canonical_url' ),
+			'_gh_seo_og_title'  => goede_hosting_seo_import_vars( $get( 'rank_math_facebook_title' ), 'rankmath' ),
+			'_gh_seo_og_desc'   => goede_hosting_seo_import_vars( $get( 'rank_math_facebook_description' ), 'rankmath' ),
+			'_gh_seo_og_image'  => (int) $get( 'rank_math_facebook_image_id' ),
+		);
+	}
+	return $values;
+}
+
+/**
+ * Imports the SEO fields of categories and tags.
+ *
+ * @param string $source    'yoast' or 'rankmath'.
+ * @param bool   $overwrite Overwrite existing values.
+ * @return int Number of terms changed.
+ */
+function goede_hosting_seo_import_terms( $source, $overwrite ) {
+	global $wpdb;
+	$done = array( 'terms' => 0 );
+	if ( 'yoast' === $source ) {
+		$meta = get_option( 'wpseo_taxonomy_meta' );
+		foreach ( is_array( $meta ) ? $meta : array() as $taxonomy => $terms ) {
+			if ( ! is_array( $terms ) || ! in_array( $taxonomy, goede_hosting_seo_taxonomies(), true ) ) {
+				continue;
+			}
+			foreach ( $terms as $term_id => $data ) {
+				if ( ! is_array( $data ) || ! get_term( (int) $term_id, $taxonomy ) ) {
+					continue;
+				}
+				$any = goede_hosting_seo_import_set( 'term', (int) $term_id, '_gh_seo_title', goede_hosting_seo_import_vars( (string) ( $data['wpseo_title'] ?? '' ), 'yoast' ), $overwrite, 'import:' . $source );
+				$any = goede_hosting_seo_import_set( 'term', (int) $term_id, '_gh_seo_desc', goede_hosting_seo_import_vars( (string) ( $data['wpseo_desc'] ?? '' ), 'yoast' ), $overwrite, 'import:' . $source ) || $any;
+				if ( 'noindex' === ( $data['wpseo_noindex'] ?? '' ) ) {
+					$any = goede_hosting_seo_import_set( 'term', (int) $term_id, '_gh_seo_noindex', '1', $overwrite, 'import:' . $source ) || $any;
+				}
+				if ( $any ) {
+					++$done['terms'];
+				}
+			}
+		}
+	} else {
+		$term_ids = $wpdb->get_col( "SELECT DISTINCT term_id FROM {$wpdb->termmeta} WHERE meta_key LIKE 'rank\\_math\\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- admin import.
+		foreach ( array_map( 'absint', $term_ids ) as $term_id ) {
+			$term = get_term( $term_id );
+			if ( ! $term instanceof WP_Term || ! in_array( $term->taxonomy, goede_hosting_seo_taxonomies(), true ) ) {
+				continue;
+			}
+			$robots = goede_hosting_seo_import_array( get_term_meta( $term_id, 'rank_math_robots', true ) );
+			$any    = goede_hosting_seo_import_set( 'term', $term_id, '_gh_seo_title', goede_hosting_seo_import_vars( (string) get_term_meta( $term_id, 'rank_math_title', true ), 'rankmath' ), $overwrite, 'import:' . $source );
+			$any    = goede_hosting_seo_import_set( 'term', $term_id, '_gh_seo_desc', goede_hosting_seo_import_vars( (string) get_term_meta( $term_id, 'rank_math_description', true ), 'rankmath' ), $overwrite, 'import:' . $source ) || $any;
+			if ( is_array( $robots ) && in_array( 'noindex', $robots, true ) ) {
+				$any = goede_hosting_seo_import_set( 'term', $term_id, '_gh_seo_noindex', '1', $overwrite, 'import:' . $source ) || $any;
+			}
+			if ( $any ) {
+				++$done['terms'];
+			}
+		}
+	}
+	return $done['terms'];
+}
+
+/**
+ * The redirects of the other plugin, in our shape.
+ *
+ * @param string $source 'yoast' or 'rankmath'.
+ * @return array<int, array{source: string, target: string, code: int, regex: bool}>
+ */
+function goede_hosting_seo_import_redirect_list( $source ) {
+	global $wpdb;
+	$redirects = array();
+	if ( 'yoast' === $source ) {
+		$stored = get_option( 'wpseo-premium-redirects-base' );
+		foreach ( is_array( $stored ) ? $stored : array() as $r ) {
+			$regex       = 'regex' === ( $r['format'] ?? '' );
+			$origin      = (string) ( $r['origin'] ?? '' );
+			$redirects[] = array(
+				'source' => $regex ? goede_hosting_seo_import_regex( $origin ) : '/' . ltrim( $origin, '/' ),
+				'target' => (string) ( $r['url'] ?? '' ),
+				'code'   => (int) ( $r['type'] ?? 301 ),
+				'regex'  => $regex,
+			);
+		}
+	} else {
+		$table = $wpdb->prefix . 'rank_math_redirections';
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) === $table ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- admin import.
+			$rows = (array) $wpdb->get_results( "SELECT sources, url_to, header_code FROM {$table} WHERE status = 'active' LIMIT 5000", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from prefix.
+			foreach ( $rows as $row ) {
+				$sources = goede_hosting_seo_import_array( $row['sources'] );
+				foreach ( is_array( $sources ) ? $sources : array() as $s ) {
+					$pattern     = (string) ( $s['pattern'] ?? '' );
+					$compare     = (string) ( $s['comparison'] ?? 'exact' );
+					$regex       = 'exact' !== $compare;
+					$quoted      = preg_quote( ltrim( $pattern, '/' ), '~' );
+					$source      = array(
+						'exact'    => '/' . ltrim( $pattern, '/' ),
+						'regex'    => goede_hosting_seo_import_regex( $pattern ),
+						'start'    => '^/' . $quoted,
+						'end'      => $quoted . '$',
+						'contains' => $quoted,
+					)[ $compare ] ?? '/' . ltrim( $pattern, '/' );
+					$redirects[] = array(
+						'source' => $source,
+						'target' => (string) $row['url_to'],
+						'code'   => (int) $row['header_code'],
+						'regex'  => $regex,
+					);
+				}
+			}
+		}
+	}
+	return $redirects;
 }

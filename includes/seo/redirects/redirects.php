@@ -20,7 +20,7 @@
 defined( 'ABSPATH' ) || exit;
 
 /** Database version of the two tables. */
-const GOEDE_HOSTING_REDIRECTS_DB = '1';
+const GOEDE_HOSTING_REDIRECTS_DB = '2';
 
 /** Most rows in the 404 log. */
 const GOEDE_HOSTING_404_MAX = 1000;
@@ -77,6 +77,7 @@ function goede_hosting_redirects_install() {
 		last_hit datetime DEFAULT NULL,
 		created datetime DEFAULT NULL,
 		origin varchar(20) NOT NULL DEFAULT '',
+		object varchar(40) NOT NULL DEFAULT '',
 		note varchar(255) NOT NULL DEFAULT '',
 		PRIMARY KEY  (id),
 		KEY source (source(191)),
@@ -101,57 +102,6 @@ function goede_hosting_redirects_install() {
 	goede_hosting_redirects_flush();
 }
 add_action( 'init', 'goede_hosting_redirects_install', 5 );
-
-/**
- * Normalises an address to the stored form: a path from the site root with a
- * leading slash, without the trailing slash, decoded ("/oude-pagina?x=1").
- * A full URL of this site becomes its path; another site's URL stays as it is.
- *
- * @param string $url Address or path.
- * @return string
- */
-function goede_hosting_redirect_normalize( $url ) {
-	$url = trim( (string) $url );
-	if ( '' === $url ) {
-		return '';
-	}
-	if ( preg_match( '#^(https?:)?//#i', $url ) ) {
-		$parts = wp_parse_url( $url );
-		$home  = wp_parse_url( home_url() );
-		if ( empty( $parts['host'] ) || strtolower( $parts['host'] ) !== strtolower( (string) ( $home['host'] ?? '' ) ) ) {
-			return $url;
-		}
-		$path = (string) ( $parts['path'] ?? '/' );
-		$base = untrailingslashit( (string) ( $home['path'] ?? '' ) );
-		// A site in a subfolder: addresses are stored relative to the site.
-		if ( '' !== $base && ( $path === $base || 0 === strpos( $path, $base . '/' ) ) ) {
-			$path = substr( $path, strlen( $base ) );
-		}
-		$url = ( '' !== $path ? $path : '/' ) . ( isset( $parts['query'] ) ? '?' . $parts['query'] : '' );
-	}
-	$url   = rawurldecode( $url );
-	$query = '';
-	if ( false !== strpos( $url, '?' ) ) {
-		list( $url, $query ) = explode( '?', $url, 2 );
-	}
-	$url = '/' . ltrim( (string) preg_replace( '#/+#', '/', $url ), '/' );
-	$url = '/' === $url ? '/' : untrailingslashit( $url );
-	$url = (string) preg_replace( '/[\x00-\x1F\x7F]/', '', $url );
-	return mb_substr( $url . ( '' !== $query ? '?' . $query : '' ), 0, 1000 );
-}
-
-/**
- * Target path for an address of this site: normalised, but with the trailing
- * slash of the real address (so the visitor isn't redirected a second time).
- *
- * @param string $url Full URL.
- * @return string
- */
-function goede_hosting_redirect_target_path( $url ) {
-	$path = goede_hosting_redirect_normalize( $url );
-	$real = (string) wp_parse_url( $url, PHP_URL_PATH );
-	return $path . ( '/' !== $path && false === strpos( $path, '?' ) && '/' === substr( $real, -1 ) ? '/' : '' );
-}
 
 /**
  * Checks a regular expression: not too long, valid, no flags or delimiters needed.
@@ -202,7 +152,7 @@ function goede_hosting_redirect_save( $data, $id = 0 ) {
 		}
 	} else {
 		$source = goede_hosting_redirect_normalize( $raw );
-		if ( preg_match( '#^(https?:)?//#i', $source ) ) {
+		if ( goede_hosting_seo_is_external( $source ) ) {
 			return new WP_Error( 'source', __( 'Het oude adres moet op deze site staan.', 'goede-hosting' ) );
 		}
 	}
@@ -215,7 +165,7 @@ function goede_hosting_redirect_save( $data, $id = 0 ) {
 		if ( '' === $target ) {
 			return new WP_Error( 'target', __( 'Vul het nieuwe adres in.', 'goede-hosting' ) );
 		}
-		if ( preg_match( '#^(https?:)?//#i', $target ) ) {
+		if ( goede_hosting_seo_is_external( $target ) ) {
 			$target = esc_url_raw( $target, array( 'http', 'https' ) );
 		} else {
 			$target = '/' . ltrim( (string) preg_replace( '/[\x00-\x1F\x7F\s]/', '', $target ), '/' );
@@ -227,7 +177,7 @@ function goede_hosting_redirect_save( $data, $id = 0 ) {
 			return new WP_Error( 'loop', __( 'Oud en nieuw adres zijn hetzelfde.', 'goede-hosting' ) );
 		}
 		// A -> B while B -> A already exists would send visitors back and forth.
-		if ( ! $regex && ! preg_match( '#^(https?:)?//#i', goede_hosting_redirect_normalize( $target ) ) ) {
+		if ( ! $regex && ! goede_hosting_seo_is_external( goede_hosting_redirect_normalize( $target ) ) ) {
 			$back = $wpdb->get_var( $wpdb->prepare( "SELECT target FROM {$t['redirects']} WHERE regex = 0 AND source = %s LIMIT 1", goede_hosting_redirect_normalize( $target ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table.
 			if ( null !== $back && goede_hosting_redirect_normalize( (string) $back ) === $source ) {
 				return new WP_Error( 'loop', __( 'Het nieuwe adres verwijst al terug naar het oude; dat zou een kringetje worden.', 'goede-hosting' ) );
@@ -252,6 +202,7 @@ function goede_hosting_redirect_save( $data, $id = 0 ) {
 		} else {
 			$row['created'] = current_time( 'mysql', true );
 			$row['origin']  = sanitize_key( (string) ( $data['origin'] ?? 'handmatig' ) );
+			$row['object']  = preg_match( '/^(post|term):\d+$/', (string) ( $data['object'] ?? '' ) ) ? (string) $data['object'] : '';
 			$ok             = $wpdb->insert( $t['redirects'], $row ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- own table.
 			$id             = (int) $wpdb->insert_id;
 		}
@@ -298,7 +249,12 @@ function goede_hosting_redirect_delete( $ids ) {
  * Clears the cached list of regular expressions.
  */
 function goede_hosting_redirects_flush() {
-	delete_transient( 'goede_hosting_redirect_regex' );
+	global $wpdb;
+	$t     = goede_hosting_redirect_tables();
+	$rules = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, source, target, code FROM {$t['redirects']} WHERE regex = 1 ORDER BY id ASC LIMIT %d", GOEDE_HOSTING_REDIRECTS_REGEX_MAX ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table.
+	// Autoloaded: read with the other options, so checking costs no extra query on a page view.
+	update_option( 'goede_hosting_redirect_regex', $rules, true );
+	delete_transient( 'goede_hosting_redirect_regex' ); // The old cache (before 1.2.0 final).
 }
 
 /**
@@ -307,12 +263,10 @@ function goede_hosting_redirects_flush() {
  * @return array
  */
 function goede_hosting_redirect_regex_rules() {
-	$rules = get_transient( 'goede_hosting_redirect_regex' );
-	if ( false === $rules ) {
-		global $wpdb;
-		$t     = goede_hosting_redirect_tables();
-		$rules = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, source, target, code FROM {$t['redirects']} WHERE regex = 1 ORDER BY id ASC LIMIT %d", GOEDE_HOSTING_REDIRECTS_REGEX_MAX ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table.
-		set_transient( 'goede_hosting_redirect_regex', $rules, DAY_IN_SECONDS );
+	$rules = get_option( 'goede_hosting_redirect_regex', null );
+	if ( ! is_array( $rules ) ) {
+		goede_hosting_redirects_flush();
+		$rules = get_option( 'goede_hosting_redirect_regex', array() );
 	}
 	return (array) $rules;
 }
@@ -326,19 +280,17 @@ function goede_hosting_redirect_regex_rules() {
  */
 function goede_hosting_redirect_match( $path, $query = '' ) {
 	global $wpdb;
-	$t          = goede_hosting_redirect_tables();
-	$candidates = '' !== $query ? array( $path . '?' . $query, $path ) : array( $path );
-	$row        = null;
-	foreach ( $candidates as $candidate ) {
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, source, target, code FROM {$t['redirects']} WHERE regex = 0 AND source = %s LIMIT 1", $candidate ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table.
-		if ( $row ) {
-			$row['url'] = $row['target'];
-			// Exact path match without query in the rule: the visitor's query goes along.
-			if ( '' !== $query && $candidate === $path && '' !== $row['url'] && false === strpos( $row['url'], '?' ) ) {
-				$row['url'] .= '?' . $query;
-			}
-			return $row;
+	$t    = goede_hosting_redirect_tables();
+	$full = '' !== $query ? $path . '?' . $query : $path;
+	// One query: the address with its query string wins over the bare path.
+	$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, source, target, code FROM {$t['redirects']} WHERE regex = 0 AND source IN (%s, %s) ORDER BY source = %s DESC LIMIT 1", $full, $path, $full ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table.
+	if ( $row ) {
+		$row['url'] = $row['target'];
+		// Exact path match without query in the rule: the visitor's query goes along.
+		if ( '' !== $query && $row['source'] === $path && $full !== $path && '' !== $row['url'] && false === strpos( $row['url'], '?' ) ) {
+			$row['url'] .= '?' . $query;
 		}
+		return $row;
 	}
 	$rules = goede_hosting_redirect_regex_rules();
 	if ( ! $rules ) {
@@ -367,7 +319,7 @@ function goede_hosting_redirect_match( $path, $query = '' ) {
 			// A result that matches the same pattern again would redirect forever
 			// ("^/blog/(.*)" to "/blog/nieuw/$1"): skip the rule.
 			$again = goede_hosting_redirect_normalize( (string) $url );
-			if ( ! preg_match( '#^(https?:)?//#i', $again ) && 1 === @preg_match( goede_hosting_redirect_delimit( $rule['source'] ), $again ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- the pattern already compiled above.
+			if ( ! goede_hosting_seo_is_external( $again ) && 1 === @preg_match( goede_hosting_redirect_delimit( $rule['source'] ), $again ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- the pattern already compiled above.
 				continue;
 			}
 			if ( ! $with_query && '' !== $query && '' !== $url && false === strpos( $url, '?' ) ) {
@@ -380,16 +332,6 @@ function goede_hosting_redirect_match( $path, $query = '' ) {
 	}
 	ini_set( 'pcre.backtrack_limit', (string) $limit ); // phpcs:ignore WordPress.PHP.IniSet.Risky -- restores the value.
 	return $found;
-}
-
-/**
- * Encodes a captured path part, keeping its slashes.
- *
- * @param string $part Part.
- * @return string
- */
-function goede_hosting_redirect_encode_path( $part ) {
-	return implode( '/', array_map( 'rawurlencode', explode( '/', (string) $part ) ) );
 }
 
 /**
@@ -419,18 +361,40 @@ function goede_hosting_redirect_reserved( $path, $query ) {
  */
 function goede_hosting_redirect_free_address( $url ) {
 	$path = goede_hosting_redirect_normalize( (string) $url );
-	if ( '' === $path || '/' === $path || preg_match( '#^(https?:)?//#i', $path ) ) {
+	if ( '' === $path || '/' === $path || goede_hosting_seo_is_external( $path ) ) {
 		return;
 	}
 	global $wpdb;
 	$t = goede_hosting_redirect_tables();
-	$wpdb->delete( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- own table.
-		$t['redirects'],
-		array(
-			'source' => $path,
-			'regex'  => 0,
-		)
-	);
+	// Only redirects the module made itself; one an administrator made stays.
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$t['redirects']} WHERE source = %s AND regex = 0 AND origin IN ('automatisch', 'prullenbak')", $path ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table.
+	goede_hosting_redirects_flush();
+}
+
+/**
+ * Whether an address still belongs to another published page, post or term
+ * (then an automatic redirect from it would take that page over).
+ *
+ * @param string $url     Address.
+ * @param int    $exclude Post ID that is moving (it may still answer the address).
+ * @return bool
+ */
+function goede_hosting_redirect_address_taken( $url, $exclude = 0 ) {
+	$found = (int) url_to_postid( $url );
+	if ( $found && $found !== (int) $exclude && 'publish' === get_post_status( $found ) ) {
+		return true;
+	}
+	$path = trim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' );
+	if ( '' === $path ) {
+		return true;
+	}
+	foreach ( goede_hosting_seo_post_types() as $type ) {
+		$post = get_page_by_path( $path, OBJECT, $type );
+		if ( $post && (int) $post->ID !== (int) $exclude && 'publish' === $post->post_status ) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /**
@@ -479,15 +443,9 @@ function goede_hosting_redirect_request( $wp ) {
 	if ( ! in_array( strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) ), array( 'GET', 'HEAD' ), true ) ) {
 		return; // A form post is never redirected away.
 	}
-	$parts = wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only parsed and compared, never output.
-	$home  = wp_parse_url( home_url( '/' ), PHP_URL_PATH );
-	$path  = (string) ( $parts['path'] ?? '/' );
-	// A site in a subfolder: rules are relative to the site.
-	if ( $home && '/' !== $home && 0 === strpos( $path, untrailingslashit( $home ) ) ) {
-		$path = substr( $path, strlen( untrailingslashit( $home ) ) );
-	}
-	$path  = goede_hosting_redirect_normalize( '' !== $path ? $path : '/' );
-	$query = (string) ( $parts['query'] ?? '' );
+	$request = goede_hosting_seo_request_path();
+	$path    = $request['path'];
+	$query   = $request['query'];
 	if ( goede_hosting_redirect_reserved( $path, $query ) ) {
 		return;
 	}
@@ -542,26 +500,25 @@ add_action( 'parse_request', 'goede_hosting_redirect_request', 0 );
  *
  * @param string $old_url Old URL.
  * @param string $new_url New URL.
+ * @param string $owner   What moved: "post:12" or "term:5".
  */
-function goede_hosting_redirect_auto( $old_url, $new_url ) {
+function goede_hosting_redirect_auto( $old_url, $new_url, $owner = '' ) {
 	if ( empty( goede_hosting_seo_settings()['redirects']['auto'] ) ) {
 		return;
 	}
+	$exclude = preg_match( '/^post:(\d+)$/', (string) $owner, $om ) ? (int) $om[1] : 0;
+	if ( goede_hosting_redirect_address_taken( $old_url, $exclude ) ) {
+		return; // The old address belongs to another page: leave it alone.
+	}
 	$from = goede_hosting_redirect_normalize( $old_url );
 	$to   = goede_hosting_redirect_normalize( $new_url );
-	if ( '' === $from || '/' === $from || $from === $to || preg_match( '#^(https?:)?//#i', $from ) ) {
+	if ( '' === $from || '/' === $from || $from === $to || goede_hosting_seo_is_external( $from ) ) {
 		return;
 	}
 	global $wpdb;
 	$t = goede_hosting_redirect_tables();
-	// Moved back: the redirect away from the new address must go.
-	$wpdb->delete( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- own table.
-		$t['redirects'],
-		array(
-			'source' => $to,
-			'regex'  => 0,
-		)
-	);
+	// Moved back: the automatic redirect away from the new address must go.
+	goede_hosting_redirect_free_address( $to );
 	$target = goede_hosting_redirect_target_path( $new_url );
 	// Chains: everything that pointed at the old address now points at the new one.
 	$wpdb->query( $wpdb->prepare( "UPDATE {$t['redirects']} SET target = %s WHERE regex = 0 AND target IN (%s, %s)", $target, $from, $from . '/' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table.
@@ -571,6 +528,7 @@ function goede_hosting_redirect_auto( $old_url, $new_url ) {
 			'target' => $target,
 			'code'   => 301,
 			'origin' => 'automatisch',
+			'object' => (string) $owner,
 		)
 	);
 }
@@ -619,7 +577,7 @@ function goede_hosting_redirect_after_update( $post_id, $after ) {
 	foreach ( $before as $id => $old ) {
 		$new = get_permalink( $id );
 		if ( $old && $new && $old !== $new && false === strpos( (string) $new, '__trashed' ) ) {
-			goede_hosting_redirect_auto( $old, $new );
+			goede_hosting_redirect_auto( $old, $new, 'post:' . (int) $id );
 		}
 	}
 }
@@ -658,7 +616,7 @@ function goede_hosting_redirect_after_term( $term_id, $tt_id, $taxonomy ) {
 	clean_term_cache( (int) $term_id, $taxonomy );
 	$new = get_term_link( (int) $term_id, $taxonomy );
 	if ( ! is_wp_error( $new ) && $new !== $old ) {
-		goede_hosting_redirect_auto( $old, $new );
+		goede_hosting_redirect_auto( $old, $new, 'term:' . (int) $term_id );
 	}
 }
 add_action( 'edited_term', 'goede_hosting_redirect_after_term', 10, 3 );
@@ -691,6 +649,9 @@ function goede_hosting_redirect_on_trash( $post_id ) {
 			$target = (string) get_permalink( (int) get_option( 'page_for_posts' ) );
 		}
 	}
+	if ( goede_hosting_redirect_address_taken( (string) get_permalink( $post ), $post->ID ) ) {
+		return; // Another page answers this address as well: no redirect over it.
+	}
 	$source = goede_hosting_redirect_normalize( (string) get_permalink( $post ) );
 	$id     = goede_hosting_redirect_save(
 		array(
@@ -698,6 +659,7 @@ function goede_hosting_redirect_on_trash( $post_id ) {
 			'target' => '' !== $target ? goede_hosting_redirect_target_path( $target ) : '',
 			'code'   => '' !== $target ? 301 : 410,
 			'origin' => 'prullenbak',
+			'object' => 'post:' . (int) $post->ID,
 			/* translators: %s: page title. */
 			'note'   => sprintf( __( 'Weggegooid: %s', 'goede-hosting' ), wp_specialchars_decode( get_the_title( $post ), ENT_QUOTES ) ),
 		)
@@ -768,8 +730,10 @@ function goede_hosting_redirect_log_404() {
 	if ( ! is_404() || empty( goede_hosting_seo_settings()['redirects']['log_404'] ) || ! apply_filters( 'goede_hosting_seo_log_404', true ) || ! isset( $_SERVER['REQUEST_URI'] ) ) {
 		return;
 	}
-	$url = goede_hosting_redirect_normalize( wp_unslash( $_SERVER['REQUEST_URI'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- normalised; escaped on output.
-	$url = mb_substr( sanitize_text_field( $url ), 0, 500 );
+	// Relative to the site, the same form the redirects use (also in a subfolder install).
+	$request = goede_hosting_seo_request_path();
+	$url     = $request['path'] . ( '' !== $request['query'] ? '?' . $request['query'] : '' );
+	$url     = mb_substr( sanitize_text_field( $url ), 0, 500 );
 	if ( '' === $url || goede_hosting_redirect_is_probe( $url ) ) {
 		return;
 	}

@@ -21,7 +21,15 @@ defined( 'ABSPATH' ) || exit;
  */
 function goede_hosting_indexnow_key() {
 	$s = goede_hosting_seo_settings()['indexnow'];
-	return ! empty( $s['on'] ) && preg_match( '/^[a-f0-9]{32}$/', (string) $s['key'] ) ? (string) $s['key'] : '';
+	if ( empty( $s['on'] ) ) {
+		return '';
+	}
+	if ( ! preg_match( '/^[a-f0-9]{32}$/', (string) $s['key'] ) ) {
+		// On by default: the key is made the first time it is needed (the sanitiser makes it).
+		goede_hosting_seo_update_settings( array( 'indexnow' => array( 'on' => true ) ) );
+		$s = goede_hosting_seo_settings()['indexnow'];
+	}
+	return preg_match( '/^[a-f0-9]{32}$/', (string) $s['key'] ) ? (string) $s['key'] : '';
 }
 
 /**
@@ -30,10 +38,7 @@ function goede_hosting_indexnow_key() {
  * @return bool
  */
 function goede_hosting_indexnow_allowed() {
-	$host = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
-	$test = '' === $host || 'localhost' === $host || filter_var( $host, FILTER_VALIDATE_IP ) || preg_match( '/\.(test|local|localhost|example|invalid)$/', $host );
-	return '' !== goede_hosting_indexnow_key() && get_option( 'blog_public' ) && ! $test && '' === goede_hosting_seo_conflict()
-		&& ! in_array( wp_get_environment_type(), array( 'local', 'development' ), true );
+	return ! goede_hosting_seo_is_test_site() && get_option( 'blog_public' ) && '' === goede_hosting_seo_conflict() && '' !== goede_hosting_indexnow_key();
 }
 
 /**

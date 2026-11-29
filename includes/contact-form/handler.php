@@ -8,33 +8,6 @@
 defined( 'ABSPATH' ) || exit;
 
 /**
- * The visitor's IP address.
- *
- * REMOTE_ADDR, unless the site sits behind a proxy (Cloudflare, a load balancer)
- * that doesn't restore the real address: then name the header that proxy sends,
- * e.g. define( 'GOEDE_HOSTING_PROXY_IP_HEADER', 'HTTP_CF_CONNECTING_IP' ); in
- * wp-config.php, or use the filter goede_hosting_contact_proxy_ip_header. Only set
- * it when every request really passes that proxy, or visitors could fake their
- * address.
- *
- * @return string
- */
-function goede_hosting_contact_client_ip() {
-	$ip     = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
-	$header = (string) apply_filters( 'goede_hosting_contact_proxy_ip_header', defined( 'GOEDE_HOSTING_PROXY_IP_HEADER' ) ? (string) GOEDE_HOSTING_PROXY_IP_HEADER : '' );
-	$header = strtoupper( (string) preg_replace( '/[^A-Za-z0-9_]/', '', $header ) );
-	if ( '' !== $header && isset( $_SERVER[ $header ] ) && is_string( $_SERVER[ $header ] ) ) {
-		// X-Forwarded-For style lists: the first entry is the visitor.
-		$parts = explode( ',', sanitize_text_field( wp_unslash( $_SERVER[ $header ] ) ) );
-		$first = trim( $parts[0] );
-		if ( false !== filter_var( $first, FILTER_VALIDATE_IP ) ) {
-			$ip = $first;
-		}
-	}
-	return $ip;
-}
-
-/**
  * Hashed client IP, only used for the rate limit (never stored with a submission).
  *
  * @return string
@@ -73,38 +46,6 @@ function goede_hosting_contact_count_attempt( $key, $limit ) {
 }
 
 /**
- * Block names whose "recipient" attribute may set the recipient of a form on
- * that page (themes with their own contact block add theirs).
- *
- * @return string[]
- */
-function goede_hosting_contact_form_blocks() {
-	return (array) apply_filters( 'goede_hosting_contact_form_blocks', array( 'goede-hosting/contact-form' ) );
-}
-
-/**
- * Finds the recipient attribute of a contact form block (also in nested blocks).
- *
- * @param array    $blocks Parsed blocks.
- * @param string[] $names  Block names.
- * @return string|null Recipient, or null when no such block is found.
- */
-function goede_hosting_contact_find_recipient( $blocks, $names ) {
-	foreach ( $blocks as $block ) {
-		if ( isset( $block['blockName'] ) && in_array( $block['blockName'], $names, true ) ) {
-			return isset( $block['attrs']['recipient'] ) && is_string( $block['attrs']['recipient'] ) ? $block['attrs']['recipient'] : '';
-		}
-		if ( ! empty( $block['innerBlocks'] ) ) {
-			$found = goede_hosting_contact_find_recipient( $block['innerBlocks'], $names );
-			if ( null !== $found ) {
-				return $found;
-			}
-		}
-	}
-	return null;
-}
-
-/**
  * The form a submission is about (set by the handler; 0 = the theme's contact form).
  *
  * @param int|null $set Form ID to remember, or null to read.
@@ -120,8 +61,9 @@ function goede_hosting_contact_current_form( $set = null ) {
 
 /**
  * Recipient for a submission: the form's own address (only administrators can
- * set it), the block's own address (pages by administrators only),
- * Inzendingen > Instellingen, the company e-mail, the site admin e-mail.
+ * set it), Inzendingen > Instellingen, the company e-mail, the site admin e-mail.
+ * A "recipient" attribute in page content is never used: editors can change
+ * blocks, so it would let them read every message.
  *
  * @param int $post_id Post that holds the form.
  * @param int $form_id Form post ID (0 = the theme's contact form).
@@ -131,14 +73,6 @@ function goede_hosting_contact_recipient( $post_id, $form_id = 0 ) {
 	$candidates = array();
 	if ( $form_id ) {
 		$candidates[] = goede_hosting_form_settings( $form_id )['recipient'];
-	}
-	$post = $post_id ? get_post( $post_id ) : null;
-	// The block's own recipient only counts on pages written and last edited by an
-	// administrator; otherwise an author could make the site mail any address.
-	$editor = $post ? (int) get_post_meta( $post->ID, '_edit_last', true ) : 0;
-	if ( ! $form_id && $post && 'page' === $post->post_type && 'publish' === $post->post_status && has_blocks( $post->post_content )
-		&& user_can( (int) $post->post_author, 'manage_options' ) && ( ! $editor || user_can( $editor, 'manage_options' ) ) ) {
-		$candidates[] = (string) goede_hosting_contact_find_recipient( parse_blocks( $post->post_content ), goede_hosting_contact_form_blocks() );
 	}
 	$candidates[] = (string) get_option( 'goede_hosting_contact_recipient', '' );
 	if ( function_exists( 'goede_hosting_company' ) ) {

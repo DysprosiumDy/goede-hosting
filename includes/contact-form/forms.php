@@ -22,6 +22,11 @@ defined( 'ABSPATH' ) || exit;
 /** Post type of forms. */
 const GOEDE_HOSTING_FORMULIER = 'gh_formulier';
 
+/** Form settings that decide where data goes: set and read by administrators only. */
+const GOEDE_HOSTING_FORM_ADMIN_META = array( 'gh_form_recipient', 'gh_form_notifications', 'gh_form_redirect_url', 'gh_form_webhook_url' );
+
+require_once __DIR__ . '/class-goede-hosting-forms-rest-controller.php';
+
 /**
  * Registers the post type, its settings and the blocks.
  */
@@ -29,7 +34,7 @@ function goede_hosting_forms_register() {
 	register_post_type(
 		GOEDE_HOSTING_FORMULIER,
 		array(
-			'labels'              => array(
+			'labels'                => array(
 				'name'               => __( 'Formulieren', 'goede-hosting' ),
 				'singular_name'      => __( 'Formulier', 'goede-hosting' ),
 				'menu_name'          => __( 'Formulieren', 'goede-hosting' ),
@@ -44,39 +49,40 @@ function goede_hosting_forms_register() {
 				'item_published'     => __( 'Formulier gepubliceerd.', 'goede-hosting' ),
 				'item_updated'       => __( 'Formulier bijgewerkt.', 'goede-hosting' ),
 			),
-			'public'              => false,
-			'publicly_queryable'  => false,
-			'exclude_from_search' => true,
-			'show_ui'             => true,
-			'show_in_menu'        => 'goede-hosting',
-			'show_in_nav_menus'   => false,
-			'show_in_admin_bar'   => false,
-			'show_in_rest'        => true,
-			'rest_base'           => 'gh-formulieren',
-			'supports'            => array( 'title', 'editor', 'revisions', 'custom-fields' ),
-			'has_archive'         => false,
-			'rewrite'             => false,
-			'query_var'           => false,
-			'can_export'          => true,
-			'delete_with_user'    => false,
+			'public'                => false,
+			'publicly_queryable'    => false,
+			'exclude_from_search'   => true,
+			'show_ui'               => true,
+			'show_in_menu'          => 'goede-hosting',
+			'show_in_nav_menus'     => false,
+			'show_in_admin_bar'     => false,
+			'show_in_rest'          => true,
+			'rest_base'             => 'gh-formulieren',
+			'rest_controller_class' => 'Goede_Hosting_Forms_REST_Controller',
+			// 'custom-fields' is needed for the settings in the REST data; its old box is removed.
+			'supports'              => array( 'title', 'editor', 'revisions', 'custom-fields' ),
+			'has_archive'           => false,
+			'rewrite'               => false,
+			'query_var'             => false,
+			'can_export'            => true,
+			'delete_with_user'      => false,
 			// Editors and administrators (the same rights as for pages).
-			'capability_type'     => 'page',
-			'map_meta_cap'        => true,
-			'template'            => goede_hosting_forms_default_template(),
+			'capability_type'       => 'page',
+			'map_meta_cap'          => true,
+			'template'              => goede_hosting_forms_default_template(),
 		)
 	);
 
 	$meta = array(
 		'gh_form_button'        => array( 'sanitize_text_field', 'edit_pages' ),
 		'gh_form_success'       => array( 'sanitize_textarea_field', 'edit_pages' ),
-		// Everything that decides where data goes: administrators only.
+		// Everything that decides where data goes: administrators only (also to read,
+		// see goede_hosting_form_rest_hide_admin_meta()).
 		'gh_form_recipient'     => array( 'sanitize_email', 'manage_options' ),
 		'gh_form_notifications' => array( 'goede_hosting_form_sanitize_notifications', 'manage_options' ),
 		'gh_form_redirect_url'  => array( 'goede_hosting_form_sanitize_redirect_url', 'manage_options' ),
 		'gh_form_webhook_url'   => array( 'goede_hosting_form_sanitize_webhook_url', 'manage_options' ),
 	);
-	// Editors can read these in the editor but not change them (an unchanged
-	// value is skipped on save, so their saves keep working).
 	foreach ( $meta as $key => $def ) {
 		register_post_meta(
 			GOEDE_HOSTING_FORMULIER,
@@ -85,7 +91,12 @@ function goede_hosting_forms_register() {
 				'type'              => 'string',
 				'single'            => true,
 				'default'           => '',
-				'show_in_rest'      => true,
+				'show_in_rest'      => array(
+					'schema' => array(
+						'type'    => 'string',
+						'context' => array( 'edit' ),
+					),
+				),
 				'sanitize_callback' => $def[0],
 				'auth_callback'     => function () use ( $def ) {
 					return current_user_can( $def[1] );
@@ -100,7 +111,12 @@ function goede_hosting_forms_register() {
 			'type'              => 'integer',
 			'single'            => true,
 			'default'           => 0,
-			'show_in_rest'      => true,
+			'show_in_rest'      => array(
+				'schema' => array(
+					'type'    => 'integer',
+					'context' => array( 'edit' ),
+				),
+			),
 			'sanitize_callback' => 'absint',
 			'auth_callback'     => function () {
 				return current_user_can( 'edit_pages' );
@@ -125,6 +141,7 @@ function goede_hosting_forms_register() {
 				'types'      => goede_hosting_form_field_types(),
 				'operators'  => goede_hosting_form_logic_operators(),
 				'extensions' => goede_hosting_form_allowed_extensions(),
+				'reserved'   => goede_hosting_form_reserved_keys(),
 				'maxUpload'  => goede_hosting_form_max_upload_mb(),
 				'canMail'    => current_user_can( 'manage_options' ),
 				'postType'   => GOEDE_HOSTING_FORMULIER,
@@ -262,6 +279,43 @@ function goede_hosting_forms_register() {
 	add_shortcode( 'goedehosting_formulier', 'goede_hosting_forms_shortcode' );
 }
 add_action( 'init', 'goede_hosting_forms_register' );
+
+/**
+ * The settings only administrators may change are not in the REST data for
+ * anyone else either (editors don't see those panels; an absent value is not
+ * sent back on save, so their saves keep working).
+ *
+ * @param WP_REST_Response $response Response.
+ * @return WP_REST_Response
+ */
+function goede_hosting_form_rest_hide_admin_meta( $response ) {
+	if ( ! current_user_can( 'manage_options' ) && isset( $response->data['meta'] ) && is_array( $response->data['meta'] ) ) {
+		$response->data['meta'] = array_diff_key( $response->data['meta'], array_flip( GOEDE_HOSTING_FORM_ADMIN_META ) );
+	}
+	return $response;
+}
+add_filter( 'rest_prepare_' . GOEDE_HOSTING_FORMULIER, 'goede_hosting_form_rest_hide_admin_meta' );
+
+/**
+ * The administrators' form settings count as protected meta: never listed in the
+ * "Custom fields" box (where editors could read the webhook URL) or editable there.
+ *
+ * @param bool   $is_protected Protected so far.
+ * @param string $key          Meta key.
+ * @return bool
+ */
+function goede_hosting_form_protect_meta( $is_protected, $key ) {
+	return $is_protected || in_array( $key, GOEDE_HOSTING_FORM_ADMIN_META, true );
+}
+add_filter( 'is_protected_meta', 'goede_hosting_form_protect_meta', 10, 2 );
+
+/**
+ * No "Custom fields" box on forms at all: the settings have their own panels.
+ */
+function goede_hosting_form_remove_custom_fields_box() {
+	remove_meta_box( 'postcustom', GOEDE_HOSTING_FORMULIER, 'normal' );
+}
+add_action( 'add_meta_boxes_' . GOEDE_HOSTING_FORMULIER, 'goede_hosting_form_remove_custom_fields_box', 99 );
 
 /**
  * Starting fields of a new form.

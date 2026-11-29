@@ -16,7 +16,16 @@
 	var be = wp.blockEditor;
 	var c = wp.components;
 	var useSelect = wp.data.useSelect;
-	var cfg = window.goedeHostingForms || { types: {}, operators: {}, extensions: [], maxUpload: 5, canMail: false, postType: 'gh_formulier', newUrl: '' };
+	var cfg = window.goedeHostingForms || { types: {}, operators: {}, extensions: [], reserved: [], maxUpload: 5, canMail: false, postType: 'gh_formulier', newUrl: '' };
+	/** Names the server refuses (stored next to the submission's own data). */
+	function isReserved(key) {
+		key = String(key || '');
+		return (cfg.reserved || []).indexOf(key) !== -1 || key.indexOf('gh_') === 0 || key.indexOf('webhook_') === 0;
+	}
+	/** A technical name made from a label: never a reserved one. */
+	function safeKey(key) {
+		return key && isReserved(key) ? key + '-veld' : key;
+	}
 	var CHOICES = ['select', 'radio', 'checkboxes'];
 
 	function slug(text) {
@@ -155,15 +164,17 @@
 					onChange: function (v) {
 						var changes = { label: v };
 						// The technical name follows the label until someone sets it by hand.
-						if (!a.key || a.key === slug(a.label)) {
-							changes.key = slug(v);
+						if (!a.key || a.key === safeKey(slug(a.label))) {
+							changes.key = safeKey(slug(v));
 						}
 						set(changes);
 					}
 				}),
 				el(c.TextControl, {
 					key: 'key', label: 'Technische naam', value: a.key,
-					help: 'Gebruikt in voorwaarden en inzendingen. Kleine letters, cijfers en streepjes.',
+					help: isReserved(a.key)
+						? el('span', { style: { color: '#d63638' } }, 'Deze naam is gereserveerd: kies een andere, anders wordt het veld niet getoond.')
+						: 'Gebruikt in voorwaarden en inzendingen. Kleine letters, cijfers en streepjes.',
 					onChange: function (v) { set({ key: slug(v) }); }
 				})
 			];
@@ -350,7 +361,7 @@
 		var items = list.map(function (n, i) {
 			return el('div', { key: i, style: { borderTop: '1px solid #ddd', paddingTop: '10px', marginTop: '10px' } },
 				el('strong', null, 'Melding ' + (i + 1)),
-				el(c.TextControl, { label: 'Naar', value: n.to || '', help: 'E-mailadressen met komma\'s, of {veld:email} voor een bevestiging aan de afzender.', onChange: function (v) { change(i, 'to', v); } }),
+				el(c.TextControl, { label: 'Naar', value: n.to || '', help: 'E-mailadressen met komma\'s. Een bevestiging aan de bezoeker kan niet: dan kan iedereen via het formulier mail naar elk adres laten sturen.', onChange: function (v) { change(i, 'to', v); } }),
 				el(c.TextControl, { label: 'Onderwerp', value: n.subject || '', placeholder: '{formulier}: …', onChange: function (v) { change(i, 'subject', v); } }),
 				el(c.TextareaControl, { label: 'Bericht', value: n.message || '', rows: 5, placeholder: '{alle_velden}', onChange: function (v) { change(i, 'message', v); } }),
 				el(c.SelectControl, { label: 'Antwoorden naar', value: n.reply_to || '', options: replyOptions, onChange: function (v) { change(i, 'reply_to', v); } }),

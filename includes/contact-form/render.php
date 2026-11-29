@@ -318,6 +318,7 @@ function goede_hosting_contact_register_block() {
 					'type'    => 'string',
 					'default' => '',
 				),
+				// Ignored since 1.2.0 (see goede_hosting_contact_recipient()); kept so old blocks stay valid.
 				'recipient'   => array(
 					'type'    => 'string',
 					'default' => '',

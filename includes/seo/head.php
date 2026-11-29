@@ -92,7 +92,8 @@ function goede_hosting_seo_context() {
 		$context['noindex'] = true;
 	} elseif ( is_post_type_archive() ) {
 		$context['title']     = goede_hosting_seo_fill( $s['titles']['archive'], array( 'titel' => post_type_archive_title( '', false ) ) );
-		$link                 = get_post_type_archive_link( (string) get_query_var( 'post_type' ) );
+		$type                 = get_query_var( 'post_type' );
+		$link                 = get_post_type_archive_link( is_array( $type ) ? (string) reset( $type ) : (string) $type );
 		$context['canonical'] = $link ? (string) $link : '';
 	}
 
@@ -124,6 +125,42 @@ function goede_hosting_seo_context() {
 	}
 	$context = (array) apply_filters( 'goede_hosting_seo_context', $context );
 	return $context;
+}
+
+/**
+ * What a post shows in search results: title, description, noindex … the same
+ * as the head of that page (also for the front page). For the overview.
+ *
+ * @param WP_Post $post Post.
+ * @return array
+ */
+function goede_hosting_seo_post_values( $post ) {
+	$s     = goede_hosting_seo_settings();
+	$front = 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_on_front' ) === $post->ID;
+	$c     = goede_hosting_seo_post_context(
+		array(
+			'title'       => '',
+			'description' => '',
+			'noindex'     => false,
+			'nofollow'    => false,
+			'canonical'   => '',
+			'og_title'    => '',
+			'og_desc'     => '',
+			'image'       => array(),
+			'type'        => 'website',
+			'post'        => null,
+		),
+		$post,
+		$front ? 'home' : 'single'
+	);
+	if ( $front && '' === (string) get_post_meta( $post->ID, '_gh_seo_title', true ) ) {
+		$c['title'] = goede_hosting_seo_fill( $s['titles']['home'] );
+	}
+	if ( $front && '' !== trim( (string) $s['home_desc'] ) && '' === (string) get_post_meta( $post->ID, '_gh_seo_desc', true ) ) {
+		$c['description'] = goede_hosting_seo_fill( $s['home_desc'] );
+	}
+	$c['auto_title'] = goede_hosting_seo_fill( $front ? $s['titles']['home'] : $s['titles']['single'], array( 'titel' => wp_specialchars_decode( get_the_title( $post ), ENT_QUOTES ) ) );
+	return $c;
 }
 
 /**
@@ -180,7 +217,8 @@ function goede_hosting_seo_post_context( $context, $post, $kind ) {
  */
 function goede_hosting_seo_post_image( $post ) {
 	$ids = array( (int) get_post_meta( $post->ID, '_gh_seo_og_image', true ), (int) get_post_thumbnail_id( $post ), (int) goede_hosting_seo_settings()['image'] );
-	if ( preg_match( '/"(?:imageId|id|mediaId)":\s*(\d+)/', (string) $post->post_content, $m ) ) {
+	// The first image in the content, unless the content is behind a password.
+	if ( ! post_password_required( $post ) && preg_match( '/"(?:imageId|id|mediaId)":\s*(\d+)/', (string) $post->post_content, $m ) ) {
 		$ids[] = (int) $m[1];
 	}
 	foreach ( $ids as $id ) {
@@ -201,6 +239,11 @@ function goede_hosting_seo_post_image( $post ) {
 function goede_hosting_seo_image( $attachment_id ) {
 	$candidates = array( (int) $attachment_id );
 	if ( ! $attachment_id ) {
+		// No default image chosen: the front page's featured image, then logo or site icon.
+		$front = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_on_front' ) : 0;
+		if ( $front ) {
+			$candidates[] = (int) get_post_thumbnail_id( $front );
+		}
 		$candidates[] = (int) get_theme_mod( 'custom_logo' );
 		$candidates[] = (int) get_option( 'site_icon' );
 	}
@@ -337,7 +380,7 @@ function goede_hosting_seo_head() {
 		}
 	}
 	$out[]  = '<meta name="twitter:card" content="' . ( $c['image'] ? 'summary_large_image' : 'summary' ) . '">';
-	$handle = ltrim( trim( (string) $s['twitter'] ), '@' );
+	$handle = function_exists( 'goede_hosting_seo_twitter_handle' ) ? goede_hosting_seo_twitter_handle() : ltrim( trim( (string) $s['twitter'] ), '@' );
 	if ( '' !== $handle ) {
 		$out[] = '<meta name="twitter:site" content="@' . esc_attr( $handle ) . '">';
 	}
@@ -345,3 +388,21 @@ function goede_hosting_seo_head() {
 	echo "\n<!-- Goede Hosting SEO -->\n" . implode( "\n", $out ) . "\n<!-- /Goede Hosting SEO -->\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- every value is escaped above.
 }
 add_action( 'wp_head', 'goede_hosting_seo_head', 2 );
+
+/**
+ * Image blocks without an alt text get the one from the media library (where it
+ * was described once). Off with the filter goede_hosting_seo_alt_fallback.
+ *
+ * @param string $html  Block HTML.
+ * @param array  $block Block.
+ * @return string
+ */
+function goede_hosting_seo_image_alt_fallback( $html, $block ) {
+	$id = (int) ( $block['attrs']['id'] ?? 0 );
+	if ( ! $id || ! apply_filters( 'goede_hosting_seo_alt_fallback', true ) || ! preg_match( '/<img\b[^>]*\balt=""/i', $html ) ) {
+		return $html;
+	}
+	$alt = trim( (string) get_post_meta( $id, '_wp_attachment_image_alt', true ) );
+	return '' === $alt ? $html : (string) preg_replace( '/(<img\b[^>]*\b)alt=""/i', '$1alt="' . esc_attr( $alt ) . '"', $html, 1 );
+}
+add_filter( 'render_block_core/image', 'goede_hosting_seo_image_alt_fallback', 10, 2 );

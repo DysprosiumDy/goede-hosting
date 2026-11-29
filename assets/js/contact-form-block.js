@@ -47,14 +47,6 @@
 							value: a.successText,
 							onChange: set('successText'),
 							__nextHasNoMarginBottom: true
-						}),
-						el(TextControl, {
-							label: __('Ontvanger (optioneel)', 'goede-hosting'),
-							help: __('Leeg = het adres onder Inzendingen > Instellingen of de bedrijfsgegevens. Werkt alleen op pagina’s van een beheerder.', 'goede-hosting'),
-							type: 'email',
-							value: a.recipient,
-							onChange: set('recipient'),
-							__nextHasNoMarginBottom: true
 						})
 					)
 				),

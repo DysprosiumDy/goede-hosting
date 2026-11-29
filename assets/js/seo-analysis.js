@@ -19,7 +19,9 @@
 	var PASSIVE_AUX = /(^|[^\p{L}])(word|wordt|worden|werd|werden|geworden)(?=$|[^\p{L}])/u;
 	var PASSIVE_ZIJN = /(^|[^\p{L}])(is|zijn|was|waren)(?=$|[^\p{L}])/u;
 	// Participles that go with "zijn" in an active sentence ("is gegaan"), adjectives and ge-infinitives.
-	var NOT_PASSIVE = ['gegaan', 'gekomen', 'gebleven', 'geweest', 'geworden', 'gebeurd', 'gelukt', 'gestopt', 'gestart', 'begonnen', 'vertrokken', 'verdwenen', 'gestorven', 'overleden', 'geboren', 'gevallen', 'gestegen', 'gedaald', 'gegroeid', 'verhuisd', 'veranderd', 'opgegroeid', 'teruggekomen', 'aangekomen', 'ontstaan', 'verschenen', 'gezond', 'geschikt', 'gewend', 'gerust', 'gewoon', 'gelijk', 'gesloten', 'geopend', 'bekend', 'beroemd', 'tevreden', 'gebruiken', 'geven', 'gebeuren', 'genieten', 'geloven', 'gelden', 'getuigen', 'geraken', 'gedogen', 'genezen', 'beginnen', 'besteden', 'betalen', 'bestellen', 'bekijken', 'bezoeken', 'vertellen', 'verkopen', 'versturen', 'veranderen', 'ontvangen', 'herstellen'];
+	var NOT_PASSIVE = ['gegaan', 'gekomen', 'gebleven', 'geweest', 'geworden', 'gebeurd', 'gelukt', 'gestopt', 'gestart', 'begonnen', 'vertrokken', 'verdwenen', 'gestorven', 'overleden', 'geboren', 'gevallen', 'gestegen', 'gedaald', 'gegroeid', 'verhuisd', 'veranderd', 'opgegroeid', 'teruggekomen', 'aangekomen', 'ontstaan', 'verschenen', 'gezond', 'geschikt', 'gewend', 'gerust', 'gewoon', 'gelijk', 'gesloten', 'geopend', 'bekend', 'beroemd', 'tevreden', 'gebruiken', 'geven', 'gebeuren', 'genieten', 'geloven', 'gelden', 'getuigen', 'geraken', 'gedogen', 'genezen', 'beginnen', 'besteden', 'betalen', 'bestellen', 'bekijken', 'bezoeken', 'vertellen', 'verkopen', 'versturen', 'veranderen', 'ontvangen', 'herstellen',
+		// Adjectives that look like a participle (-end, -ende): "wordt vervelend".
+		'vervelend', 'vervelende', 'spannend', 'spannende', 'opvallend', 'opvallende', 'dringend', 'dringende', 'uitstekend', 'uitstekende', 'ontspannend', 'verrassend', 'verrassende', 'overtuigend', 'overtuigende', 'indrukwekkend', 'teleurstellend', 'verbazend', 'verbluffend', 'bevredigend', 'doorslaggevend', 'voldoende', 'beslissend', 'onvoldoende'];
 	var PARTICIPLE_G = /(^|[^\p{L}])(\p{L}{0,6}ge\p{L}{2,}(d|t|en)|(be|ver|ont|her|er|onder|over|door|achter|mis|vol)\p{L}{2,}(d|t))(?=$|[^\p{L}])/gu;
 	// Voltooid deelwoord: (op/aan…)ge…d/t/en, or an inseparable prefix (be-, ver-, onder- …) + …d/t.
 	var ABBR = /\b(bijv|bv|o\.a|d\.w\.z|m\.b\.t|i\.p\.v|t\.o\.v|enz|etc|nr|ca|incl|excl|evt|zgn|mr|dr|ir|ing|drs|prof|st|blz|vs)\./gi;
@@ -106,7 +108,7 @@
 			return false;
 		}
 		var found = (t.match(PARTICIPLE_G) || []).map(function (w) { return w.replace(/[^\p{L}]/gu, ''); }).filter(function (w) {
-			return NOT_PASSIVE.indexOf(w) === -1 && !/end(e)?$/.test(w);
+			return NOT_PASSIVE.indexOf(w) === -1;
 		});
 		if (!found.length) {
 			return false;
@@ -207,6 +209,9 @@
 		} else if (!phrases.length) {
 			check(seo, 'kp', 'bad', 'Kies een zoekwoord: waarop moet deze pagina gevonden worden?', 10);
 		} else {
+			if (input.autoKeyphrase) {
+				check(seo, 'kp', 'ok', 'Automatisch zoekwoord uit de titel: “' + phrases[0] + '”. Kies zelf een zoekwoord als de pagina op iets anders gevonden moet worden.', 3);
+			}
 			keyphraseChecks(seo, phrases[0], data, true);
 			if (input.used && input.used.length) {
 				check(seo, 'kp-used', 'bad', 'Dit zoekwoord gebruik je ook op: ' + input.used.map(function (u) { return u.title; }).join(', ') + '. Dan concurreren de pagina\'s met elkaar.', 5);
@@ -217,7 +222,9 @@
 				extra.push({ phrase: p, checks: list });
 			});
 		}
-		var min = input.isPost ? 300 : 250;
+		// Limits come from PHP (goede_hosting_seo_limits), the same as the overview uses.
+		var L = input.limits || { descMin: 110, descMax: 158, wordsPage: 250, wordsPost: 300 };
+		var min = input.isPost ? L.wordsPost : L.wordsPage;
 		if (!light) check(seo, 'length', data.wordCount >= min ? 'good' : (data.wordCount >= min / 2 ? 'ok' : 'bad'),
 			data.wordCount + ' woorden. ' + (data.wordCount >= min ? 'Genoeg tekst.' : 'Meer tekst (minstens ' + min + ' woorden) geeft zoekmachines meer houvast.'), 7);
 		if (!data.description) {
@@ -226,7 +233,8 @@
 			check(seo, 'desc', 'ok', 'De metabeschrijving wordt automatisch gemaakt. Zelf schrijven, met het zoekwoord en een reden om te klikken, werkt beter.', 4);
 		} else {
 			var dl = data.description.length;
-			check(seo, 'desc', dl >= 110 && dl <= 158 ? 'good' : 'ok', dl >= 110 && dl <= 158 ? 'De metabeschrijving heeft een goede lengte.' : (dl < 110 ? 'De metabeschrijving is kort (' + dl + ' tekens); 120–155 is ideaal.' : 'De metabeschrijving is lang (' + dl + ' tekens); Google kort hem af.'), 4);
+			var fits = dl >= L.descMin && dl <= L.descMax;
+			check(seo, 'desc', fits ? 'good' : 'ok', fits ? 'De metabeschrijving heeft een goede lengte.' : (dl < L.descMin ? 'De metabeschrijving is kort (' + dl + ' tekens); ' + L.descMin + '–' + L.descMax + ' is ideaal.' : 'De metabeschrijving is lang (' + dl + ' tekens); Google kort hem af na ongeveer ' + L.descMax + '.'), 4);
 		}
 		if (input.titleRatio !== undefined) {
 			check(seo, 'title-length', input.titleRatio > 1 ? 'bad' : (input.titleRatio < 0.45 ? 'ok' : 'good'),
@@ -248,6 +256,11 @@
 		});
 		if (!light) check(seo, 'internal', internal ? 'good' : 'bad', internal ? internal + (internal === 1 ? ' link' : ' links') + ' naar andere pagina\'s van de site.' : 'Link naar minstens één andere pagina van de site.', 6);
 		if (!light) check(seo, 'outbound', outbound ? 'good' : 'ok', outbound ? outbound + (outbound === 1 ? ' link' : ' links') + ' naar andere sites.' : 'Geen links naar andere sites. Een link naar een goede bron kan helpen.', 1);
+		// Links that lead nowhere useful (the server checks them against redirects, the trash and the 404 list).
+		var kinds = { redirect: 'wordt doorgestuurd naar ', gone: 'is verwijderd', trash: 'staat in de prullenbak', unpublished: 'is niet gepubliceerd', missing: 'geeft "niet gevonden"' };
+		(input.broken || []).slice(0, 5).forEach(function (b, i) {
+			check(seo, 'broken', 'bad', 'Link naar ' + b.url + ' ' + (kinds[b.kind] || '') + (b.kind === 'redirect' ? b.target.replace(/^https?:\/\/[^/]+/, '') + ': link liever direct.' : ': pas de link aan.'), i ? 2 : 6);
+		});
 		if (light) {
 			// Contact and legal pages are found through the menu and footer.
 		} else if (input.menu) {
@@ -366,5 +379,25 @@
 		};
 	}
 
-	window.goedeHostingSeoAnalysis = { analyze: analyze, sentences: sentences, syllables: syllables };
+	/**
+	 * Width of a title in Google's results (Arial 20px) with the table from PHP
+	 * (goede_hosting_seo_width_table), so the editor and the overview agree.
+	 */
+	function titleWidth(text, table) {
+		var w = 0;
+		Array.from(String(text || '')).forEach(function (ch) {
+			var found = null;
+			table.groups.some(function (g) {
+				if (g[1].indexOf(ch) !== -1) {
+					found = g[0];
+					return true;
+				}
+				return false;
+			});
+			w += found !== null ? found : (/\p{Lu}/u.test(ch) ? table.upper : table.other);
+		});
+		return w;
+	}
+
+	window.goedeHostingSeoAnalysis = { analyze: analyze, sentences: sentences, syllables: syllables, isPassive: isPassive, titleWidth: titleWidth };
 })();

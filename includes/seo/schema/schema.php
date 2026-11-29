@@ -41,22 +41,6 @@ function goede_hosting_seo_org_types() {
 }
 
 /**
- * Page types that can be chosen per page (editor panel SEO).
- *
- * @return array<string, string> schema.org type => label ('' = automatic).
- */
-function goede_hosting_seo_page_types() {
-	return array(
-		''               => __( 'Automatisch', 'goede-hosting' ),
-		'WebPage'        => __( 'Gewone pagina', 'goede-hosting' ),
-		'AboutPage'      => __( 'Over ons', 'goede-hosting' ),
-		'ContactPage'    => __( 'Contact', 'goede-hosting' ),
-		'FAQPage'        => __( 'Veelgestelde vragen', 'goede-hosting' ),
-		'CollectionPage' => __( 'Overzicht', 'goede-hosting' ),
-	);
-}
-
-/**
  * Whether the organisation type is a place visitors can go to (address matters).
  *
  * @param string $type schema.org type.
@@ -74,6 +58,51 @@ function goede_hosting_seo_is_local( $type ) {
  */
 function goede_hosting_seo_company( $key ) {
 	return function_exists( 'goede_hosting_company' ) ? trim( (string) goede_hosting_company( $key ) ) : '';
+}
+
+/**
+ * The organisation type: chosen in the settings, else LocalBusiness when there is
+ * an address (Bedrijfsgegevens), else Organization.
+ *
+ * @return string
+ */
+function goede_hosting_seo_org_type() {
+	$type = (string) goede_hosting_seo_settings()['schema']['type'];
+	if ( '' !== $type && array_key_exists( $type, goede_hosting_seo_org_types() ) ) {
+		return $type;
+	}
+	return goede_hosting_seo_org_type_auto();
+}
+
+/**
+ * The organisation type "automatic" gives: LocalBusiness with an address, else Organization.
+ *
+ * @return string
+ */
+function goede_hosting_seo_org_type_auto() {
+	return '' !== goede_hosting_seo_company( 'address1' ) && '' !== goede_hosting_seo_company( 'address2' ) ? 'LocalBusiness' : 'Organization';
+}
+
+/**
+ * The country (two letters): chosen in the settings, else from the postal code
+ * (1234 AB is Dutch, 1234 Belgian), else from the site language (nl_BE), else NL.
+ *
+ * @return string
+ */
+function goede_hosting_seo_country() {
+	$own = strtoupper( (string) goede_hosting_seo_settings()['schema']['country'] );
+	if ( preg_match( '/^[A-Z]{2}$/', $own ) ) {
+		return $own;
+	}
+	$postal = goede_hosting_seo_split_city( goede_hosting_seo_company( 'address2' ) )['postal'];
+	if ( preg_match( '/^\d{4} [A-Z]{2}$/', $postal ) ) {
+		return 'NL';
+	}
+	if ( preg_match( '/^\d{4}$/', $postal ) ) {
+		return 'BE';
+	}
+	$locale = (string) get_locale();
+	return preg_match( '/^[a-z]{2,3}_([A-Z]{2})/', $locale, $m ) ? $m[1] : 'NL';
 }
 
 /**
@@ -166,28 +195,78 @@ function goede_hosting_seo_parse_hours( $text, &$invalid = array() ) {
 }
 
 /**
- * Profile links (one per line), only real https/http URLs.
+ * Parses holiday and other special opening hours, one day or period per line:
+ * "25-12 gesloten", "24-12 09:00-14:00", "27-12 t/m 02-01 gesloten",
+ * "31-12-2026 10:00-16:00", optionally after a name ("Tweede Kerstdag 26-12
+ * gesloten"). Without a year: the next time that date comes. Past dates are left
+ * out. Closed all day is opens = closes = 00:00 (as Google documents it).
  *
- * @param string $text    Lines.
- * @param array  $invalid Gets the lines that are not a URL.
- * @return string[]
+ * @param string   $text    Lines.
+ * @param string[] $invalid Lines that could not be read (out).
+ * @param string   $today   Date to count from (Y-m-d); default today on the site.
+ * @return array OpeningHoursSpecification nodes with validFrom / validThrough.
  */
-function goede_hosting_seo_same_as( $text, &$invalid = array() ) {
+function goede_hosting_seo_parse_special_hours( $text, &$invalid = array(), $today = '' ) {
+	$today   = '' !== $today ? $today : ( function_exists( 'current_time' ) ? current_time( 'Y-m-d' ) : gmdate( 'Y-m-d' ) );
+	$year    = (int) substr( $today, 0, 4 );
 	$out     = array();
 	$invalid = array();
+	$date    = '(\d{1,2})[-\/.](\d{1,2})(?:[-\/.](\d{4}))?';
 	foreach ( preg_split( '/\R/', (string) $text ) as $line ) {
 		$line = trim( $line );
 		if ( '' === $line ) {
 			continue;
 		}
-		$url = preg_match( '#^https?://\S+$#i', $line ) ? esc_url_raw( $line, array( 'https', 'http' ) ) : '';
-		if ( '' === $url || ! wp_http_validate_url( $url ) ) {
+		$ok   = preg_match( '/^(?:[\p{L}\' ]+?:?\s+)?' . $date . '(?:\s*(?:t\/m|tot en met|tot|\s[-–]\s)\s*' . $date . ')?\s*:?\s+(.+)$/u', $line, $m );
+		$when = $ok ? mb_strtolower( trim( $m[7] ) ) : '';
+		if ( $ok && in_array( $when, array( 'gesloten', 'dicht', 'closed' ), true ) ) {
+			$opens  = '00:00';
+			$closes = '00:00';
+		} elseif ( $ok && preg_match( '/^(\d{1,2})[:.](\d{2})\s*[-–]\s*(\d{1,2})[:.](\d{2})$/u', $when, $t ) && (int) $t[1] <= 24 && (int) $t[3] <= 24 && (int) $t[2] <= 59 && (int) $t[4] <= 59 ) {
+			$opens  = sprintf( '%02d:%s', $t[1], $t[2] );
+			$closes = sprintf( '%02d:%s', $t[3], $t[4] );
+		} else {
 			$invalid[] = $line;
 			continue;
 		}
-		$out[] = $url;
+		$own_year = '' !== $m[3];
+		$from_y   = $own_year ? (int) $m[3] : $year;
+		$has_to   = '' !== $m[4];
+		$to_d     = $has_to ? (int) $m[4] : (int) $m[1];
+		$to_m     = $has_to ? (int) $m[5] : (int) $m[2];
+		$to_year  = $has_to && '' !== $m[6];
+		$to_y     = $to_year ? (int) $m[6] : $from_y;
+		if ( ! checkdate( (int) $m[2], (int) $m[1], $from_y ) || ! checkdate( $to_m, $to_d, $to_y ) ) {
+			$invalid[] = $line;
+			continue;
+		}
+		$from = sprintf( '%04d-%02d-%02d', $from_y, $m[2], $m[1] );
+		$to   = sprintf( '%04d-%02d-%02d', $to_y, $to_m, $to_d );
+		if ( $to < $from && ! $to_year ) {
+			// "27-12 t/m 02-01": the end is in the next year.
+			$to = sprintf( '%04d-%02d-%02d', $to_y + 1, $to_m, $to_d );
+		}
+		if ( $to < $from ) {
+			$invalid[] = $line;
+			continue;
+		}
+		if ( ! $own_year && $to < $today ) {
+			// No year and already past this year: next year.
+			$from = ( (int) substr( $from, 0, 4 ) + 1 ) . substr( $from, 4 );
+			$to   = ( (int) substr( $to, 0, 4 ) + 1 ) . substr( $to, 4 );
+		}
+		if ( $to < $today ) {
+			continue;
+		}
+		$out[] = array(
+			'@type'        => 'OpeningHoursSpecification',
+			'opens'        => $opens,
+			'closes'       => $closes,
+			'validFrom'    => $from,
+			'validThrough' => $to,
+		);
 	}
-	return array_values( array_unique( $out ) );
+	return $out;
 }
 
 /**
@@ -231,47 +310,6 @@ function goede_hosting_seo_schema_ids() {
 }
 
 /**
- * All blocks of a post, flattened (inner blocks and synced patterns included).
- *
- * @param WP_Post|int     $post  Post.
- * @param string|string[] $names Only these block names (empty: all).
- * @return array Parsed blocks.
- */
-function goede_hosting_seo_blocks( $post, $names = array() ) {
-	$post = get_post( $post );
-	if ( ! $post || ! has_blocks( $post->post_content ) ) {
-		return array();
-	}
-	$names = (array) $names;
-	$found = array();
-	$seen  = array();
-	$walk  = function ( $blocks, $depth ) use ( &$walk, &$found, &$seen, $names ) {
-		foreach ( $blocks as $block ) {
-			if ( empty( $block['blockName'] ) ) {
-				continue;
-			}
-			if ( ! $names || in_array( $block['blockName'], $names, true ) ) {
-				$found[] = $block;
-			}
-			if ( ! empty( $block['innerBlocks'] ) ) {
-				$walk( $block['innerBlocks'], $depth + 1 );
-			}
-			// A synced pattern: its own blocks count as well (published ones, once each).
-			$ref = (int) ( $block['attrs']['ref'] ?? 0 );
-			if ( 'core/block' === $block['blockName'] && $ref && $depth < 5 && ! isset( $seen[ $ref ] ) ) {
-				$seen[ $ref ] = true;
-				$pattern      = get_post( $ref );
-				if ( $pattern && 'wp_block' === $pattern->post_type && 'publish' === $pattern->post_status ) {
-					$walk( parse_blocks( $pattern->post_content ), $depth + 1 );
-				}
-			}
-		}
-	};
-	$walk( parse_blocks( $post->post_content ), 0 );
-	return $found;
-}
-
-/**
  * Questions and answers from Details blocks whose summary is a question.
  *
  * @param WP_Post $post Post.
@@ -279,6 +317,10 @@ function goede_hosting_seo_blocks( $post, $names = array() ) {
  */
 function goede_hosting_seo_faq( $post ) {
 	$questions = array();
+	// No Details block and no synced pattern (which may hold one): nothing to parse.
+	if ( false === strpos( (string) $post->post_content, '<!-- wp:details' ) && false === strpos( (string) $post->post_content, '<!-- wp:block ' ) ) {
+		return $questions;
+	}
 	foreach ( goede_hosting_seo_blocks( $post, 'core/details' ) as $block ) {
 		$html = render_block( $block );
 		if ( ! preg_match( '#<summary[^>]*>(.*?)</summary>#is', $html, $m ) ) {
@@ -310,7 +352,7 @@ function goede_hosting_seo_faq( $post ) {
 function goede_hosting_seo_org_node( $ids ) {
 	$s    = goede_hosting_seo_settings();
 	$sc   = $s['schema'];
-	$type = array_key_exists( $sc['type'], goede_hosting_seo_org_types() ) ? $sc['type'] : 'Organization';
+	$type = goede_hosting_seo_org_type();
 	$name = '' !== trim( (string) $sc['name'] ) ? trim( (string) $sc['name'] ) : wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
 	$node = array(
 		'@type' => $type,
@@ -354,7 +396,7 @@ function goede_hosting_seo_org_node( $ids ) {
 				'streetAddress'   => $street,
 				'postalCode'      => $city['postal'],
 				'addressLocality' => $city['city'],
-				'addressCountry'  => strtoupper( (string) $sc['country'] ),
+				'addressCountry'  => goede_hosting_seo_country(),
 			)
 		);
 	}
@@ -366,14 +408,18 @@ function goede_hosting_seo_org_node( $ids ) {
 			'value'      => $kvk,
 		);
 	}
-	$same_as = goede_hosting_seo_same_as( $sc['same_as'] );
+	$same_as = goede_hosting_seo_profiles();
 	if ( $same_as ) {
 		$node['sameAs'] = $same_as;
 	}
 	if ( goede_hosting_seo_is_local( $type ) ) {
-		$hours = goede_hosting_seo_parse_hours( $sc['hours'] );
+		$hours = array_merge( goede_hosting_seo_parse_hours( $sc['hours'] ), goede_hosting_seo_parse_special_hours( $sc['special'] ) );
 		if ( $hours ) {
 			$node['openingHoursSpecification'] = $hours;
+		}
+		$map = goede_hosting_seo_map_url();
+		if ( '' !== $map ) {
+			$node['hasMap'] = $map;
 		}
 		if ( '' !== trim( (string) $sc['price_range'] ) ) {
 			$node['priceRange'] = trim( (string) $sc['price_range'] );
@@ -416,9 +462,8 @@ function goede_hosting_seo_schema_graph() {
 		} elseif ( ( is_archive() || is_home() ) && ! is_front_page() ) {
 			$type = 'CollectionPage';
 		}
-		$own = $post ? (string) get_post_meta( $post->ID, '_gh_seo_schema', true ) : '';
-		if ( '' !== $own && array_key_exists( $own, goede_hosting_seo_page_types() ) ) {
-			$type = $own;
+		if ( $post && is_singular() ) {
+			$type = goede_hosting_seo_page_type( $post, $type );
 		}
 		$faq = $post && is_singular() && ! post_password_required( $post ) ? goede_hosting_seo_faq( $post ) : array();
 		if ( $faq && 'FAQPage' !== $type ) {
@@ -476,51 +521,7 @@ function goede_hosting_seo_schema_graph() {
 		$graph[] = array_filter( $page, fn( $v ) => '' !== $v && array() !== $v );
 
 		if ( $post && is_singular() && 'article' === $c['type'] ) {
-			$author  = get_userdata( (int) $post->post_author );
-			$article = array(
-				'@type'            => 'Article',
-				'@id'              => $ids['url'] . '#article',
-				'isPartOf'         => array( '@id' => $ids['webpage'] ),
-				'mainEntityOfPage' => array( '@id' => $ids['webpage'] ),
-				'headline'         => mb_substr( wp_specialchars_decode( get_the_title( $post ), ENT_QUOTES ), 0, 110 ),
-				'datePublished'    => get_post_time( 'c', true, $post ),
-				'dateModified'     => get_post_modified_time( 'c', true, $post ),
-				'publisher'        => array( '@id' => $ids['organization'] ),
-				'inLanguage'       => $lang,
-				'wordCount'        => post_password_required( $post ) ? null : goede_hosting_seo_word_count( $post->post_content ),
-			);
-			$article = array_filter( $article, fn( $v ) => null !== $v );
-			if ( $c['image'] ) {
-				$article['image'] = array( '@id' => $ids['url'] . '#primaryimage' );
-			}
-			$sections = wp_list_pluck( (array) get_the_category( $post->ID ), 'name' );
-			if ( $sections ) {
-				$article['articleSection'] = array_values( $sections );
-			}
-			$tags = get_the_tags( $post->ID );
-			if ( $tags && ! is_wp_error( $tags ) ) {
-				$article['keywords'] = array_values( wp_list_pluck( $tags, 'name' ) );
-			}
-			if ( $author ) {
-				$person_id         = $ids['home'] . '#/schema/person/' . $author->ID;
-				$article['author'] = array(
-					'@id'  => $person_id,
-					'name' => $author->display_name,
-				);
-				$person            = array(
-					'@type' => 'Person',
-					'@id'   => $person_id,
-					'name'  => $author->display_name,
-				);
-				if ( empty( goede_hosting_seo_settings()['noindex']['author'] ) ) {
-					$person['url'] = get_author_posts_url( $author->ID );
-				}
-				if ( '' !== (string) $author->description ) {
-					$person['description'] = wp_strip_all_tags( $author->description );
-				}
-				$graph[] = $person;
-			}
-			$graph[] = $article;
+			$graph = array_merge( $graph, goede_hosting_seo_article_nodes( $post, $c, $ids, $lang ) );
 		}
 	}
 
@@ -555,7 +556,7 @@ add_action( 'wp_head', 'goede_hosting_seo_schema_head', 3 );
  */
 function goede_hosting_seo_schema_checks() {
 	$sc      = goede_hosting_seo_settings()['schema'];
-	$local   = goede_hosting_seo_is_local( (string) $sc['type'] );
+	$local   = goede_hosting_seo_is_local( goede_hosting_seo_org_type() );
 	$company = function_exists( 'goede_hosting_company' );
 	$checks  = array();
 	$add     = function ( $ok, $good, $bad ) use ( &$checks ) {
@@ -587,6 +588,13 @@ function goede_hosting_seo_schema_checks() {
 		} else {
 			$add( (bool) $hours, __( 'Openingstijden staan erin.', 'goede-hosting' ), __( 'Geen openingstijden (handig voor Google Maps).', 'goede-hosting' ) );
 		}
+		$invalid = array();
+		goede_hosting_seo_parse_special_hours( $sc['special'], $invalid );
+		if ( $invalid ) {
+			/* translators: %s: the lines that could not be read. */
+			$add( false, '', sprintf( __( 'Afwijkende openingstijden niet te lezen: %s', 'goede-hosting' ), implode( '; ', $invalid ) ) );
+		}
+		$add( '' !== goede_hosting_seo_map_url(), __( 'Link naar Google Maps staat erin.', 'goede-hosting' ), __( 'Geen link naar je Google Bedrijfsprofiel: vul die in bij Kaartlink, of zet hem in de footer.', 'goede-hosting' ) );
 	}
 	$invalid = array();
 	goede_hosting_seo_same_as( $sc['same_as'], $invalid );
@@ -595,4 +603,63 @@ function goede_hosting_seo_schema_checks() {
 		$add( false, '', sprintf( __( 'Geen geldig webadres: %s', 'goede-hosting' ), implode( '; ', $invalid ) ) );
 	}
 	return $checks;
+}
+
+/**
+ * The Article of a post and its author (Person).
+ *
+ * @param WP_Post $post Post.
+ * @param array   $c    SEO context.
+ * @param array   $ids  Graph ids.
+ * @param string  $lang Language.
+ * @return array Nodes.
+ */
+function goede_hosting_seo_article_nodes( $post, $c, $ids, $lang ) {
+	$nodes       = array();
+		$author  = get_userdata( (int) $post->post_author );
+		$article = array(
+			'@type'            => 'Article',
+			'@id'              => $ids['url'] . '#article',
+			'isPartOf'         => array( '@id' => $ids['webpage'] ),
+			'mainEntityOfPage' => array( '@id' => $ids['webpage'] ),
+			'headline'         => mb_substr( wp_specialchars_decode( get_the_title( $post ), ENT_QUOTES ), 0, 110 ),
+			'datePublished'    => get_post_time( 'c', true, $post ),
+			'dateModified'     => get_post_modified_time( 'c', true, $post ),
+			'publisher'        => array( '@id' => $ids['organization'] ),
+			'inLanguage'       => $lang,
+			'wordCount'        => post_password_required( $post ) ? null : goede_hosting_seo_word_count( $post->post_content ),
+		);
+		$article = array_filter( $article, fn( $v ) => null !== $v );
+		if ( $c['image'] ) {
+			$article['image'] = array( '@id' => $ids['url'] . '#primaryimage' );
+		}
+		$sections = wp_list_pluck( (array) get_the_category( $post->ID ), 'name' );
+		if ( $sections ) {
+			$article['articleSection'] = array_values( $sections );
+		}
+		$tags = get_the_tags( $post->ID );
+		if ( $tags && ! is_wp_error( $tags ) ) {
+			$article['keywords'] = array_values( wp_list_pluck( $tags, 'name' ) );
+		}
+		if ( $author ) {
+			$person_id         = $ids['home'] . '#/schema/person/' . $author->ID;
+			$article['author'] = array(
+				'@id'  => $person_id,
+				'name' => $author->display_name,
+			);
+			$person            = array(
+				'@type' => 'Person',
+				'@id'   => $person_id,
+				'name'  => $author->display_name,
+			);
+			if ( empty( goede_hosting_seo_settings()['noindex']['author'] ) ) {
+				$person['url'] = get_author_posts_url( $author->ID );
+			}
+			if ( '' !== (string) $author->description ) {
+				$person['description'] = wp_strip_all_tags( $author->description );
+			}
+			$nodes[] = $person;
+		}
+		$nodes[] = $article;
+		return $nodes;
 }

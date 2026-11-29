@@ -7,8 +7,9 @@
  *
  * 1. Upload: the zip is checked (ZipArchive, size limit, extension whitelist,
  *    no path traversal) and unpacked entry by entry into a private temp dir
- *    in the system temp dir, outside the web root (fallback: uploads; random
- *    name, web access denied). A daily cron job removes abandoned dirs. A per-user transient
+ *    in the system temp dir, outside the web root (a folder of this site's own,
+ *    owner-only, else refused; fallback: uploads; random name, web access
+ *    denied). A daily cron job removes abandoned dirs. A per-user transient
  *    (1 hour) points to that dir. The preview shows per page whether it is
  *    created, updated or was changed by hand since the last import, and per
  *    media file whether it is new or already in the media library.
@@ -159,6 +160,8 @@ function goede_hosting_importer_forget() {
  * ignores .htaccess: the usual WordPress nginx config denies every path with
  * "/.ht" in it, and many deny all dot folders.
  *
+ * The temp dir is only used when it is private (goede_hosting_importer_private_dir()).
+ *
  * @param bool $legacy Also the uploads root itself, where 1.1.0 put its temp dirs
  *                     (only for cleaning up, never for new dirs).
  * @return string[]
@@ -167,7 +170,9 @@ function goede_hosting_importer_bases( $legacy = false ) {
 	$bases = array();
 	$temp  = get_temp_dir();
 	if ( $temp ) {
-		$bases[] = untrailingslashit( wp_normalize_path( $temp ) ) . '/goedehosting-import';
+		// A name of this site's own: on a server where several sites share /tmp,
+		// nobody else can create the folder in advance (see goede_hosting_importer_private_dir()).
+		$bases[] = untrailingslashit( wp_normalize_path( $temp ) ) . '/goedehosting-site-' . substr( hash_hmac( 'sha256', ABSPATH, wp_salt( 'auth' ) ), 0, 20 );
 	}
 	$uploads = wp_upload_dir( null, false );
 	if ( empty( $uploads['error'] ) && ! empty( $uploads['basedir'] ) ) {
@@ -189,14 +194,47 @@ function goede_hosting_importer_base() {
 	static $base = null;
 	if ( null === $base ) {
 		$base = '';
-		foreach ( goede_hosting_importer_bases() as $dir ) {
-			if ( ( is_dir( $dir ) || wp_mkdir_p( $dir ) ) && wp_is_writable( $dir ) ) {
+		foreach ( goede_hosting_importer_bases() as $i => $dir ) {
+			// The first (system temp) must be private; the uploads fallback belongs to the site anyway.
+			$usable = 0 === $i && ! str_starts_with( $dir, untrailingslashit( wp_normalize_path( (string) wp_upload_dir( null, false )['basedir'] ) ) )
+				? goede_hosting_importer_private_dir( $dir )
+				: ( is_dir( $dir ) || wp_mkdir_p( $dir ) ) && ! is_link( $dir ) && wp_is_writable( $dir );
+			if ( $usable ) {
 				$base = $dir;
 				break;
 			}
 		}
 	}
 	return $base;
+}
+
+/**
+ * Makes (when needed) and checks a private folder in the shared system temp dir:
+ * a real folder (not a link), owned by the user PHP runs as, with no rights for
+ * anyone else. Something another user created there in advance is refused.
+ *
+ * @param string $dir Absolute path.
+ * @return bool
+ */
+function goede_hosting_importer_private_dir( $dir ) {
+	if ( ! file_exists( $dir ) && ! is_link( $dir ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- needs mode 0700, which wp_mkdir_p() doesn't give.
+		if ( ! @mkdir( $dir, 0700 ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a race with another process is handled below.
+			return false;
+		}
+	}
+	clearstatcache( true, $dir );
+	if ( is_link( $dir ) || ! is_dir( $dir ) || ! wp_is_writable( $dir ) ) {
+		return false;
+	}
+	if ( '\\' === DIRECTORY_SEPARATOR ) {
+		// Windows: no Unix owner and mode; the temp dir there is per user.
+		return true;
+	}
+	$owner = fileowner( $dir );
+	$mode  = fileperms( $dir );
+	$me    = function_exists( 'posix_geteuid' ) ? posix_geteuid() : getmyuid();
+	return false !== $owner && $owner === $me && false !== $mode && 0 === ( $mode & 0077 );
 }
 
 /**
@@ -220,9 +258,6 @@ function goede_hosting_importer_dir_path( $name ) {
  */
 function goede_hosting_importer_make_dir() {
 	$base = goede_hosting_importer_base();
-	if ( '' !== $base && ! is_dir( $base ) ) {
-		wp_mkdir_p( $base );
-	}
 	if ( '' === $base || ! wp_is_writable( $base ) ) {
 		return new WP_Error( 'goedehosting_import_dir', __( 'De uploadmap is niet beschrijfbaar; het pakket kan niet worden uitgepakt.', 'goede-hosting' ) );
 	}
@@ -452,11 +487,79 @@ function goede_hosting_importer_sanitize_svg( $svg ) {
 	libxml_clear_errors();
 	libxml_use_internal_errors( $previous );
 	// Checked again on the parsed document, whatever the bytes looked like.
-	if ( ! $loaded || null !== $dom->doctype || ! $dom->documentElement || 'svg' !== strtolower( $dom->documentElement->localName ) ) {
+	$svg_ns = 'http://www.w3.org/2000/svg';
+	if ( ! $loaded || null !== $dom->doctype || ! $dom->documentElement || 'svg' !== $dom->documentElement->localName || $svg_ns !== $dom->documentElement->namespaceURI ) {
 		return false;
 	}
 
-	$bad_elements = array( 'script', 'foreignobject', 'iframe', 'embed', 'object', 'handler', 'listener', 'audio', 'video', 'base' );
+	// Allowlist: only these SVG elements, in the SVG namespace. Everything else goes
+	// (with its content): script, foreignObject, HTML in any namespace (forms,
+	// meta refresh), animations (they can set href="javascript:…" after the checks),
+	// editor metadata.
+	$allowed = array(
+		'svg',
+		'g',
+		'defs',
+		'symbol',
+		'use',
+		'title',
+		'desc',
+		'metadata',
+		'switch',
+		'a',
+		'path',
+		'rect',
+		'circle',
+		'ellipse',
+		'line',
+		'polyline',
+		'polygon',
+		'text',
+		'tspan',
+		'textpath',
+		'image',
+		'style',
+		'marker',
+		'pattern',
+		'clippath',
+		'mask',
+		'lineargradient',
+		'radialgradient',
+		'stop',
+		'filter',
+		'feblend',
+		'fecolormatrix',
+		'fecomponenttransfer',
+		'fecomposite',
+		'feconvolvematrix',
+		'fediffuselighting',
+		'fedisplacementmap',
+		'fedistantlight',
+		'fedropshadow',
+		'feflood',
+		'fefunca',
+		'fefuncb',
+		'fefuncg',
+		'fefuncr',
+		'fegaussianblur',
+		'feimage',
+		'femerge',
+		'femergenode',
+		'femorphology',
+		'feoffset',
+		'fepointlight',
+		'fespecularlighting',
+		'fespotlight',
+		'fetile',
+		'feturbulence',
+	);
+	// Attributes without a namespace, plus xlink:href / xlink:title and xml:space / xml:lang.
+	$attr_ns = array(
+		'http://www.w3.org/1999/xlink'         => array( 'href', 'title' ),
+		'http://www.w3.org/XML/1998/namespace' => array( 'space', 'lang' ),
+	);
+	// url(…) in CSS only to something in the SVG itself (#id), never to another address.
+	$external_url = '/url\(\s*(?![\'"]?\s*#)/i';
 	$xpath        = new DOMXPath( $dom );
 	$remove       = array();
 	foreach ( $xpath->query( '//processing-instruction()|//comment()' ) as $node ) {
@@ -464,11 +567,11 @@ function goede_hosting_importer_sanitize_svg( $svg ) {
 	}
 	foreach ( $xpath->query( '//*' ) as $element ) {
 		$tag = strtolower( $element->localName );
-		if ( in_array( $tag, $bad_elements, true ) ) {
+		if ( $svg_ns !== $element->namespaceURI || ! in_array( $tag, $allowed, true ) ) {
 			$remove[] = $element;
 			continue;
 		}
-		if ( 'style' === $tag && preg_match( '/@import|javascript:|expression\s*\(|behavior\s*:/i', $element->textContent ) ) {
+		if ( 'style' === $tag && ( preg_match( '/@import|javascript:|expression\s*\(|behavior\s*:/i', $element->textContent ) || preg_match( $external_url, $element->textContent ) ) ) {
 			$remove[] = $element;
 			continue;
 		}
@@ -481,12 +584,17 @@ function goede_hosting_importer_sanitize_svg( $svg ) {
 			// prefix bound to the XLink namespace).
 			$attr  = strtolower( (string) $attribute->localName );
 			$value = strtolower( (string) preg_replace( '/[\s\x00-\x1F]+/', '', html_entity_decode( $attribute->value, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
-			$drop  = 0 === strpos( $attr, 'on' )
+			$ns    = (string) $attribute->namespaceURI;
+			$drop  = ( '' !== $ns && ! in_array( $attr, $attr_ns[ $ns ] ?? array(), true ) )
+				|| 0 === strpos( $attr, 'on' )
 				|| false !== strpos( $value, 'javascript:' )
 				|| false !== strpos( $value, 'vbscript:' )
-				|| ( 'style' === $attr && preg_match( '/expression\(|@import|behavior:/', $value ) );
-			if ( ! $drop && in_array( $attr, array( 'href', 'src' ), true ) && 0 === strpos( $value, 'data:' ) ) {
-				$drop = ! preg_match( '#^data:image/(png|jpe?g|gif|webp);#', $value );
+				|| ( 'style' === $attr && preg_match( '/expression\(|@import|behavior:/', $value ) )
+				|| preg_match( $external_url, $value );
+			// Links and images only inside the SVG (#id) or an embedded raster image: no
+			// external files (tracking, mixed content) and no other data: types.
+			if ( ! $drop && in_array( $attr, array( 'href', 'src' ), true ) ) {
+				$drop = 0 !== strpos( $value, '#' ) && ! preg_match( '#^data:image/(png|jpe?g|gif|webp);#', $value );
 			}
 			if ( $drop ) {
 				$element->removeAttributeNode( $attribute );
@@ -615,6 +723,8 @@ function goede_hosting_importer_read_package( $dir ) {
 			'menu_order' => isset( $item['menu_order'] ) && is_numeric( $item['menu_order'] ) ? (int) $item['menu_order'] : 0,
 			'front_page' => $is_front,
 			'content'    => $content,
+			// Optional SEO fields (module "seo"): title, description and keyphrases.
+			'seo'        => isset( $item['seo'] ) && is_array( $item['seo'] ) ? $item['seo'] : array(),
 		);
 	}
 	if ( $front > 1 ) {
@@ -1095,6 +1205,9 @@ function goede_hosting_importer_run( $dir, $include_keys, $overwrite ) {
 		$saved = get_post( $id );
 		update_post_meta( $id, '_goedehosting_import_hash', sha1( $saved ? $saved->post_content : $content ) );
 		update_post_meta( $id, '_goedehosting_import_key', $key );
+		if ( $page['seo'] && function_exists( 'goede_hosting_seo_apply_page_fields' ) ) {
+			goede_hosting_seo_apply_page_fields( $id, $page['seo'], $overwrite );
+		}
 		if ( $saved && $saved->post_name !== $page['slug'] ) {
 			/* translators: 1: page title, 2: intended slug, 3: actual slug */
 			$result['warnings'][] = sprintf( __( 'Pagina "%1$s" kreeg de slug "%3$s" in plaats van "%2$s" (de slug was al in gebruik).', 'goede-hosting' ), $page['title'], $page['slug'], $saved->post_name );

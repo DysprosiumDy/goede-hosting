@@ -50,6 +50,17 @@ function goede_hosting_form_choice_types() {
 }
 
 /**
+ * Names a field can't have: answers are stored as _gh_<key> next to the
+ * submission's own data (a field "gelezen" would mark every submission as read).
+ * Also refused: names starting with gh_ or webhook_.
+ *
+ * @return string[]
+ */
+function goede_hosting_form_reserved_keys() {
+	return array( 'action', 'email_verzonden', 'velden', 'pagina', 'ontvanger', 'mail_verzonden', 'limiet', 'formulier', 'bestanden', 'gelezen', 'ster', 'notities', 'webhook', 'ip_hash' );
+}
+
+/**
  * Normalises a list of field definitions (from the theme's filter or a form
  * post). Unknown types become text, keys are made safe and unique, and every
  * field gets all properties.
@@ -63,12 +74,12 @@ function goede_hosting_form_choice_types() {
  * @return array<string, array>
  */
 function goede_hosting_form_normalize_fields( $fields ) {
-	$types    = goede_hosting_form_field_types();
-	$out      = array();
-	$reserved = array( 'action', 'email_verzonden', 'velden', 'pagina', 'ontvanger', 'mail_verzonden', 'limiet', 'formulier', 'bestanden' );
+	$types = goede_hosting_form_field_types();
+	$out   = array();
+	$reserved = goede_hosting_form_reserved_keys();
 	foreach ( is_array( $fields ) ? $fields : array() as $key => $field ) {
 		$key = sanitize_key( (string) $key );
-		if ( '' === $key || 0 === strpos( $key, 'gh_' ) || in_array( $key, $reserved, true ) || ! is_array( $field ) ) {
+		if ( '' === $key || 0 === strpos( $key, 'gh_' ) || 0 === strpos( $key, 'webhook_' ) || in_array( $key, $reserved, true ) || ! is_array( $field ) ) {
 			continue;
 		}
 		$base = $key;

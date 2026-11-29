@@ -95,9 +95,58 @@ function goede_hosting_register_core_modules() {
 		'seo',
 		array(
 			'label'       => __( 'SEO', 'goede-hosting' ),
-			'description' => __( 'Titels, beschrijvingen, Google- en socialvoorbeeld, schema, kruimelpad, doorverwijzingen en 404-lijst, inhoudsanalyse met leesbaarheid, SEO-overzicht, import uit Yoast/Rank Math, IndexNow, sitemap, robots.txt en llms.txt. Werkt zonder instellen; zwijgt als er al een andere SEO-plugin actief is.', 'goede-hosting' ),
+			'description' => __( 'Titels, beschrijvingen, voorbeeld in Google en op sociale media, noindex, canonical, sitemap, robots.txt, llms.txt, SEO-overzicht, import uit Yoast/Rank Math en het SEO-alarm. Werkt zonder instellen; zwijgt als er al een andere SEO-plugin actief is. De SEO-onderdelen hieronder kunnen apart uit.', 'goede-hosting' ),
 			'file'        => 'seo/seo.php',
 			'settings'    => 'admin.php?page=goede-hosting-seo',
+		)
+	);
+	goede_hosting_register_module(
+		'seo-schema',
+		array(
+			'label'       => __( 'SEO: schema en kruimelpad', 'goede-hosting' ),
+			'description' => __( 'Gegevens voor zoekmachines (bedrijf, pagina, artikel, veelgestelde vragen, diensten) en het blok Kruimelpad.', 'goede-hosting' ),
+			'file'        => 'seo/schema/module.php',
+			'requires'    => array( 'seo' ),
+			'settings'    => 'admin.php?page=goede-hosting-seo#schema',
+		)
+	);
+	goede_hosting_register_module(
+		'seo-redirects',
+		array(
+			'label'       => __( 'SEO: doorverwijzingen', 'goede-hosting' ),
+			'description' => __( 'Doorverwijzingen, automatisch doorverwijzen als een adres verandert of een pagina wordt weggegooid, en de lijst "niet gevonden".', 'goede-hosting' ),
+			'file'        => 'seo/redirects/module.php',
+			'requires'    => array( 'seo' ),
+			'settings'    => 'admin.php?page=goede-hosting-redirects',
+		)
+	);
+	goede_hosting_register_module(
+		'seo-analysis',
+		array(
+			'label'       => __( 'SEO: inhoudsanalyse', 'goede-hosting' ),
+			'description' => __( 'Paneel SEO-analyse in de editor: zoekwoorden, leesbaarheid, links, met knoppen om het meteen te verbeteren.', 'goede-hosting' ),
+			'file'        => 'seo/analysis/analysis.php',
+			'requires'    => array( 'seo' ),
+		)
+	);
+	goede_hosting_register_module(
+		'seo-indexnow',
+		array(
+			'label'       => __( 'SEO: IndexNow', 'goede-hosting' ),
+			'description' => __( 'Bing en andere zoekmachines direct laten weten dat een pagina nieuw of veranderd is.', 'goede-hosting' ),
+			'file'        => 'seo/indexnow.php',
+			'requires'    => array( 'seo' ),
+			'settings'    => 'admin.php?page=goede-hosting-seo',
+		)
+	);
+	goede_hosting_register_module(
+		'seo-search-console',
+		array(
+			'label'       => __( 'SEO: Search Console', 'goede-hosting' ),
+			'description' => __( 'Klikken, vertoningen, posities en zoekwoorden uit Google Search Console: per pagina in het SEO-overzicht en de editor, en zoekwoorden die bijna op pagina 1 staan. Koppelen met een gratis Google-serviceaccount.', 'goede-hosting' ),
+			'file'        => 'seo/search-console/module.php',
+			'requires'    => array( 'seo' ),
+			'settings'    => 'admin.php?page=goede-hosting-search-console',
 		)
 	);
 	goede_hosting_register_module(
@@ -204,7 +253,22 @@ function goede_hosting_load_modules() {
 	$GLOBALS['goede_hosting_loaded_modules'] = array();
 	$GLOBALS['goede_hosting_legacy_modules'] = array();
 	$registry                                = goede_hosting_module_registry();
-	foreach ( goede_hosting_enabled_modules() as $name ) {
+	// Requirements first, whatever order the modules were registered in.
+	$order   = array();
+	$pending = goede_hosting_enabled_modules();
+	while ( $pending ) {
+		$before = count( $pending );
+		foreach ( $pending as $i => $name ) {
+			if ( ! array_diff( $registry[ $name ]['requires'], $order ) ) {
+				$order[] = $name;
+				unset( $pending[ $i ] );
+			}
+		}
+		if ( count( $pending ) === $before ) {
+			break; // A loop in the requirements: load the rest as registered.
+		}
+	}
+	foreach ( array_merge( $order, array_values( $pending ) ) as $name ) {
 		$module = $registry[ $name ];
 		if ( '' !== $module['legacy'] && function_exists( $module['legacy'] ) ) {
 			$GLOBALS['goede_hosting_legacy_modules'][] = $module['label'];

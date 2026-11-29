@@ -62,10 +62,7 @@ function goede_hosting_redirects_url( $tab = 'redirects', $args = array() ) {
  * @param string $action Nonce action.
  */
 function goede_hosting_redirects_guard( $action ) {
-	if ( ! current_user_can( 'manage_options' ) ) {
-		wp_die( esc_html__( 'Je mag dit niet doen.', 'goede-hosting' ), 403 );
-	}
-	check_admin_referer( $action );
+	goede_hosting_seo_admin_guard( $action );
 }
 
 /**
@@ -75,14 +72,7 @@ function goede_hosting_redirects_guard( $action ) {
  * @param string $type    success|error|warning.
  */
 function goede_hosting_redirects_notice( $message, $type = 'success' ) {
-	set_transient(
-		'gh_redirects_notice_' . get_current_user_id(),
-		array(
-			'message' => $message,
-			'type'    => $type,
-		),
-		MINUTE_IN_SECONDS
-	);
+	goede_hosting_seo_flash( 'redirects', $message, $type );
 }
 
 /**
@@ -287,6 +277,11 @@ function goede_hosting_redirects_handle_export() {
 				$out[] = '# ' . __( 'Overgeslagen (met ?): ', 'goede-hosting' ) . $r['source'];
 				continue;
 			}
+			// A target with spaces, quotes, ; { } or a line break could change the server configuration.
+			if ( 410 !== $code && ! preg_match( '#^[^\s"\'`;{}\\\\]+$#', $target ) ) {
+				$out[] = '# ' . __( 'Overgeslagen (doel met spaties of leestekens): ', 'goede-hosting' ) . preg_replace( '/[\r\n]/', '', $r['source'] );
+				continue;
+			}
 			$source = $r['regex'] ? $r['source'] : goede_hosting_redirect_encode_path( $r['source'] );
 			if ( 'apache' === $format ) {
 				if ( $r['regex'] ) {
@@ -369,11 +364,7 @@ function goede_hosting_redirects_page() {
 	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only view parameters.
 	$tab = sanitize_key( wp_unslash( $_GET['tab'] ?? 'redirects' ) );
 	echo '<div class="wrap"><h1>' . esc_html__( 'Doorverwijzingen', 'goede-hosting' ) . '</h1>';
-	$notice = get_transient( 'gh_redirects_notice_' . get_current_user_id() );
-	if ( $notice ) {
-		delete_transient( 'gh_redirects_notice_' . get_current_user_id() );
-		echo '<div class="notice notice-' . esc_attr( $notice['type'] ) . ' is-dismissible"><p>' . esc_html( $notice['message'] ) . '</p></div>';
-	}
+	goede_hosting_seo_flash_render( 'redirects' );
 	if ( '' !== goede_hosting_seo_conflict() ) {
 		/* translators: %s: plugin name. */
 		echo '<div class="notice notice-info"><p>' . esc_html( sprintf( __( '%s is actief; de doorverwijzingen hier werken wel gewoon.', 'goede-hosting' ), goede_hosting_seo_conflict() ) ) . '</p></div>';
@@ -402,132 +393,20 @@ function goede_hosting_redirects_page() {
 	$search   = sanitize_text_field( wp_unslash( $_GET['s'] ?? '' ) );
 	$like     = '%' . $wpdb->esc_like( $search ) . '%';
 
+	$ctx = array(
+		't'        => $t,
+		'counts'   => $counts,
+		'paged'    => $paged,
+		'per_page' => $per_page,
+		'search'   => $search,
+		'like'     => $like,
+	);
 	if ( '404' === $tab ) {
-		if ( empty( goede_hosting_seo_settings()['redirects']['log_404'] ) ) {
-			echo '<div class="notice notice-info inline"><p>' . esc_html__( 'Bijhouden staat uit (Goede Hosting > SEO).', 'goede-hosting' ) . '</p></div>';
-		}
-		$where = '' !== $search ? $wpdb->prepare( 'WHERE url LIKE %s', $like ) : '';
-		$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['log']} {$where}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table, $where prepared.
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t['log']} {$where} ORDER BY (referrer <> '') DESC, hits DESC, last_seen DESC LIMIT %d OFFSET %d", $per_page, ( $paged - 1 ) * $per_page ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table, $where prepared.
-		echo '<p>' . esc_html__( 'Adressen waar bezoekers of zoekmachines "niet gevonden" kregen, het vaakst bovenaan. Stuur ze met één klik door naar de juiste pagina. Er worden geen IP-adressen bewaard; na 90 dagen zonder bezoek verdwijnt een adres vanzelf.', 'goede-hosting' ) . '</p>';
-		goede_hosting_redirects_search_box( '404', $search );
-		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_404_delete">';
-		wp_nonce_field( 'gh_404_delete' );
-		echo '<table class="widefat striped"><thead><tr><td class="check-column"><input type="checkbox" onclick="this.closest(\'table\').querySelectorAll(\'tbody input\').forEach(c=>c.checked=this.checked)"></td><th>' . esc_html__( 'Adres', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Aantal', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Via', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Laatst', 'goede-hosting' ) . '</th><th></th></tr></thead><tbody>';
-		if ( ! $rows ) {
-			echo '<tr><td colspan="6">' . esc_html__( 'Niets gevonden. Mooi zo.', 'goede-hosting' ) . '</td></tr>';
-		}
-		foreach ( $rows as $row ) {
-			$fix = goede_hosting_redirects_url(
-				'redirects',
-				array(
-					'source' => rawurlencode( $row->url ),
-					'target' => rawurlencode( goede_hosting_redirect_suggest( $row->url ) ),
-				)
-			);
-			printf(
-				'<tr><th class="check-column"><input type="checkbox" name="ids[]" value="%1$d"></th><td><code>%2$s</code> <a href="%3$s" target="_blank" rel="noopener noreferrer" aria-label="%4$s"><span class="dashicons dashicons-external" aria-hidden="true"></span></a></td><td>%5$d</td><td>%6$s</td><td>%7$s</td><td><a class="button button-small" href="%8$s">%9$s</a></td></tr>',
-				(int) $row->id,
-				esc_html( $row->url ),
-				esc_url( home_url( $row->url ) ),
-				esc_attr__( 'Openen', 'goede-hosting' ),
-				(int) $row->hits,
-				esc_html( '' !== $row->referrer ? $row->referrer : '—' ),
-				esc_html( goede_hosting_redirects_when( $row->last_seen ) ),
-				esc_url( $fix ),
-				esc_html__( 'Doorverwijzen', 'goede-hosting' )
-			);
-		}
-		echo '</tbody></table><p>';
-		submit_button( __( 'Selectie verwijderen', 'goede-hosting' ), 'secondary', 'submit', false );
-		echo ' ';
-		if ( $counts['404'] ) {
-			echo '<a class="button-link-delete" style="margin-left:12px" href="' . esc_url( wp_nonce_url( add_query_arg( array( 'action' => 'gh_404_delete', 'all' => 1 ), admin_url( 'admin-post.php' ) ), 'gh_404_delete' ) ) . '" onclick="return confirm(\'' . esc_js( __( 'Hele lijst leegmaken?', 'goede-hosting' ) ) . '\')">' . esc_html__( 'Lijst leegmaken', 'goede-hosting' ) . '</a>'; // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
-		}
-		echo '</p></form>';
-		goede_hosting_redirects_pagination( '404', $total, $per_page, $paged, $search );
+		goede_hosting_redirects_tab_404( $ctx );
 	} elseif ( 'import' === $tab ) {
-		echo '<h2>' . esc_html__( 'Importeren', 'goede-hosting' ) . '</h2><p>' . esc_html__( 'Plak regels of kies een bestand. Herkend worden:', 'goede-hosting' ) . '</p><ul style="list-style:disc;margin-left:20px">';
-		echo '<li>' . esc_html__( 'CSV: oud,nieuw[,code[,regex]] (ook met ; of tab)', 'goede-hosting' ) . '</li>';
-		echo '<li>' . esc_html__( 'Apache (.htaccess): Redirect, RedirectPermanent, RedirectMatch, RewriteRule … [R=301]', 'goede-hosting' ) . '</li>';
-		echo '<li>' . esc_html__( 'nginx: rewrite … permanent; en location = /oud { return 301 /nieuw; }', 'goede-hosting' ) . '</li></ul>';
-		echo '<form method="post" enctype="multipart/form-data" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_redirect_import">';
-		wp_nonce_field( 'gh_redirect_import' );
-		echo '<p><textarea name="text" rows="8" class="large-text code" placeholder="/oude-pagina,/nieuwe-pagina,301&#10;Redirect 301 /blog/oud /blog/nieuw"></textarea></p><p><input type="file" name="file" accept=".csv,.txt,.conf,.htaccess,text/csv,text/plain"></p>';
-		submit_button( __( 'Importeren', 'goede-hosting' ) );
-		echo '</form><p class="description">' . esc_html__( 'Een adres dat al een doorverwijzing heeft, krijgt de nieuwe. Uit Yoast of Rank Math importeren kan bij Goede Hosting > SEO-overzicht.', 'goede-hosting' ) . '</p>';
-		echo '<h2>' . esc_html__( 'Exporteren', 'goede-hosting' ) . '</h2><p>';
-		foreach ( array(
-			'csv'    => __( 'CSV (Excel)', 'goede-hosting' ),
-			'apache' => __( 'Apache (.htaccess)', 'goede-hosting' ),
-			'nginx'  => __( 'nginx', 'goede-hosting' ),
-		) as $format => $label ) {
-			echo '<a class="button" href="' . esc_url( wp_nonce_url( add_query_arg( array( 'action' => 'gh_redirect_export', 'format' => $format ), admin_url( 'admin-post.php' ) ), 'gh_redirect_export' ) ) . '">' . esc_html( $label ) . '</a> '; // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
-		}
-		echo '</p><p class="description">' . esc_html__( 'In de server zetten is sneller dan via WordPress, maar dan tellen de bezoeken hier niet mee.', 'goede-hosting' ) . '</p>';
+		goede_hosting_redirects_tab_import( $ctx );
 	} else {
-		$edit_id = absint( $_GET['edit'] ?? 0 );
-		$current = $edit_id ? $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['redirects']} WHERE id = %d", $edit_id ) ) : null; // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table.
-		$source  = isset( $_GET['source'] ) ? sanitize_text_field( wp_unslash( $_GET['source'] ) ) : ( $current ? $current->source : '' );
-		$target  = isset( $_GET['target'] ) ? sanitize_text_field( wp_unslash( $_GET['target'] ) ) : ( $current ? $current->target : '' );
-		$code    = $current ? (int) $current->code : 301;
-		echo '<h2>' . esc_html( $current ? __( 'Doorverwijzing bewerken', 'goede-hosting' ) : __( 'Doorverwijzing toevoegen', 'goede-hosting' ) ) . '</h2>';
-		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_redirect_save"><input type="hidden" name="id" value="' . esc_attr( (string) ( $current ? (int) $current->id : 0 ) ) . '">';
-		wp_nonce_field( 'gh_redirect_save' );
-		echo '<table class="form-table" role="presentation"><tbody>';
-		printf( '<tr><th scope="row"><label for="gh-r-source">%1$s</label></th><td><input type="text" class="large-text code" id="gh-r-source" name="source" value="%2$s" placeholder="/oude-pagina/" required><p class="description">%3$s</p></td></tr>', esc_html__( 'Oud adres', 'goede-hosting' ), esc_attr( $source ), esc_html__( 'Het pad op deze site, of het hele adres. Hoofdletters en een / aan het eind maken niet uit.', 'goede-hosting' ) );
-		printf( '<tr><th scope="row"><label for="gh-r-target">%1$s</label></th><td><input type="text" class="large-text code" id="gh-r-target" name="target" value="%2$s" placeholder="/nieuwe-pagina/"><p class="description">%3$s</p></td></tr>', esc_html__( 'Nieuw adres', 'goede-hosting' ), esc_attr( $target ), esc_html__( 'Een pad op deze site of een adres op een andere site. Leeg bij 410.', 'goede-hosting' ) );
-		echo '<tr><th scope="row"><label for="gh-r-code">' . esc_html__( 'Soort', 'goede-hosting' ) . '</label></th><td><select id="gh-r-code" name="code">';
-		foreach ( goede_hosting_redirect_codes() as $value => $label ) {
-			echo '<option value="' . esc_attr( (string) $value ) . '"' . selected( $code, $value, false ) . '>' . esc_html( $label ) . '</option>';
-		}
-		echo '</select></td></tr>';
-		printf(
-			'<tr><th scope="row">%1$s</th><td><label><input type="checkbox" name="regex" value="1"%2$s> %3$s</label><p class="description">%4$s</p></td></tr>',
-			esc_html__( 'Patroon', 'goede-hosting' ),
-			checked( $current && $current->regex, true, false ),
-			esc_html__( 'Oud adres is een reguliere expressie', 'goede-hosting' ),
-			esc_html__( 'Voor gevorderden. Voorbeeld: ^/blog/(.*)$ naar /nieuws/$1. Hoogstens 250 tekens.', 'goede-hosting' )
-		);
-		printf( '<tr><th scope="row"><label for="gh-r-note">%1$s</label></th><td><input type="text" class="regular-text" id="gh-r-note" name="note" value="%2$s"></td></tr>', esc_html__( 'Notitie', 'goede-hosting' ), esc_attr( $current ? $current->note : '' ) );
-		echo '</tbody></table>';
-		submit_button( $current ? __( 'Bijwerken', 'goede-hosting' ) : __( 'Toevoegen', 'goede-hosting' ), 'primary', 'submit', false );
-		if ( $current || '' !== $source ) {
-			echo ' <a class="button" href="' . esc_url( goede_hosting_redirects_url() ) . '">' . esc_html__( 'Annuleren', 'goede-hosting' ) . '</a>';
-		}
-		echo '</form><hr>';
-
-		$where = '' !== $search ? $wpdb->prepare( 'WHERE source LIKE %s OR target LIKE %s OR note LIKE %s', $like, $like, $like ) : '';
-		$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['redirects']} {$where}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table, $where prepared.
-		$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t['redirects']} {$where} ORDER BY id DESC LIMIT %d OFFSET %d", $per_page, ( $paged - 1 ) * $per_page ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table, $where prepared.
-		goede_hosting_redirects_search_box( 'redirects', $search );
-		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_redirect_delete">';
-		wp_nonce_field( 'gh_redirect_delete' );
-		echo '<table class="widefat striped"><thead><tr><td class="check-column"><input type="checkbox" onclick="this.closest(\'table\').querySelectorAll(\'tbody input\').forEach(c=>c.checked=this.checked)"></td><th>' . esc_html__( 'Oud adres', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Nieuw adres', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Soort', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Herkomst', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Gebruikt', 'goede-hosting' ) . '</th><th></th></tr></thead><tbody>';
-		if ( ! $rows ) {
-			echo '<tr><td colspan="7">' . esc_html__( 'Nog geen doorverwijzingen. Verandert het adres van een pagina, dan komt er vanzelf een bij.', 'goede-hosting' ) . '</td></tr>';
-		}
-		foreach ( $rows as $row ) {
-			printf(
-				'<tr><th class="check-column"><input type="checkbox" name="ids[]" value="%1$d"></th><td><code>%2$s</code>%3$s%4$s</td><td>%5$s</td><td>%6$d</td><td>%7$s</td><td>%8$s</td><td><a href="%9$s">%10$s</a> | <a class="submitdelete" href="%11$s">%12$s</a></td></tr>',
-				(int) $row->id,
-				esc_html( $row->source ),
-				$row->regex ? ' <span class="description">(' . esc_html__( 'patroon', 'goede-hosting' ) . ')</span>' : '',
-				'' !== $row->note ? '<br><span class="description">' . esc_html( $row->note ) . '</span>' : '',
-				'' !== $row->target ? '<code>' . esc_html( $row->target ) . '</code>' : '—',
-				(int) $row->code,
-				esc_html( $row->origin ),
-				esc_html( (int) $row->hits . '× · ' . goede_hosting_redirects_when( $row->last_hit ) ),
-				esc_url( goede_hosting_redirects_url( 'redirects', array( 'edit' => (int) $row->id ) ) ),
-				esc_html__( 'Bewerken', 'goede-hosting' ),
-				esc_url( wp_nonce_url( add_query_arg( array( 'action' => 'gh_redirect_delete', 'ids[]' => (int) $row->id ), admin_url( 'admin-post.php' ) ), 'gh_redirect_delete' ) ), // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
-				esc_html__( 'Verwijderen', 'goede-hosting' )
-			);
-		}
-		echo '</tbody></table><p>';
-		submit_button( __( 'Selectie verwijderen', 'goede-hosting' ), 'secondary', 'submit', false );
-		echo '</p></form>';
-		goede_hosting_redirects_pagination( 'redirects', $total, $per_page, $paged, $search );
+		goede_hosting_redirects_tab_list( $ctx );
 	}
 	// phpcs:enable
 	echo '</div>';
@@ -582,4 +461,178 @@ function goede_hosting_redirects_pagination( $tab, $total, $per_page, $paged, $s
 		)
 	);
 	echo '</div></div>';
+}
+
+/**
+ * Redirects page, tab "Niet gevonden".
+ *
+ * @param array $ctx Table names, counts, paging and search.
+ */
+function goede_hosting_redirects_tab_404( $ctx ) {
+	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only view parameters.
+	global $wpdb;
+	$t        = $ctx['t'];
+	$counts   = $ctx['counts'];
+	$paged    = $ctx['paged'];
+	$per_page = $ctx['per_page'];
+	$search   = $ctx['search'];
+	$like     = $ctx['like'];
+	if ( empty( goede_hosting_seo_settings()['redirects']['log_404'] ) ) {
+		echo '<div class="notice notice-info inline"><p>' . esc_html__( 'Bijhouden staat uit (Goede Hosting > SEO).', 'goede-hosting' ) . '</p></div>';
+	}
+	$where = '' !== $search ? $wpdb->prepare( 'WHERE url LIKE %s', $like ) : '';
+	$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['log']} {$where}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table, $where prepared.
+	$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t['log']} {$where} ORDER BY (referrer <> '') DESC, hits DESC, last_seen DESC LIMIT %d OFFSET %d", $per_page, ( $paged - 1 ) * $per_page ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table, $where prepared.
+	echo '<p>' . esc_html__( 'Adressen waar bezoekers of zoekmachines "niet gevonden" kregen, het vaakst bovenaan. Stuur ze met één klik door naar de juiste pagina. Er worden geen IP-adressen bewaard; na 90 dagen zonder bezoek verdwijnt een adres vanzelf.', 'goede-hosting' ) . '</p>';
+	goede_hosting_redirects_search_box( '404', $search );
+	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_404_delete">';
+	wp_nonce_field( 'gh_404_delete' );
+	echo '<table class="widefat striped"><thead><tr><td class="check-column"><input type="checkbox" onclick="this.closest(\'table\').querySelectorAll(\'tbody input\').forEach(c=>c.checked=this.checked)"></td><th>' . esc_html__( 'Adres', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Aantal', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Via', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Laatst', 'goede-hosting' ) . '</th><th></th></tr></thead><tbody>';
+	if ( ! $rows ) {
+		echo '<tr><td colspan="6">' . esc_html__( 'Niets gevonden. Mooi zo.', 'goede-hosting' ) . '</td></tr>';
+	}
+	foreach ( $rows as $row ) {
+		$fix = goede_hosting_redirects_url(
+			'redirects',
+			array(
+				'source' => rawurlencode( $row->url ),
+				'target' => rawurlencode( goede_hosting_redirect_suggest( $row->url ) ),
+			)
+		);
+		printf(
+			'<tr><th class="check-column"><input type="checkbox" name="ids[]" value="%1$d"></th><td><code>%2$s</code> <a href="%3$s" target="_blank" rel="noopener noreferrer" aria-label="%4$s"><span class="dashicons dashicons-external" aria-hidden="true"></span></a></td><td>%5$d</td><td>%6$s</td><td>%7$s</td><td><a class="button button-small" href="%8$s">%9$s</a></td></tr>',
+			(int) $row->id,
+			esc_html( $row->url ),
+			esc_url( home_url( $row->url ) ),
+			esc_attr__( 'Openen', 'goede-hosting' ),
+			(int) $row->hits,
+			esc_html( '' !== $row->referrer ? $row->referrer : '—' ),
+			esc_html( goede_hosting_redirects_when( $row->last_seen ) ),
+			esc_url( $fix ),
+			esc_html__( 'Doorverwijzen', 'goede-hosting' )
+		);
+	}
+	echo '</tbody></table><p>';
+	submit_button( __( 'Selectie verwijderen', 'goede-hosting' ), 'secondary', 'submit', false );
+	echo ' ';
+	if ( $counts['404'] ) {
+		echo '<a class="button-link-delete" style="margin-left:12px" href="' . esc_url( wp_nonce_url( add_query_arg( array( 'action' => 'gh_404_delete', 'all' => 1 ), admin_url( 'admin-post.php' ) ), 'gh_404_delete' ) ) . '" onclick="return confirm(\'' . esc_js( __( 'Hele lijst leegmaken?', 'goede-hosting' ) ) . '\')">' . esc_html__( 'Lijst leegmaken', 'goede-hosting' ) . '</a>'; // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+	}
+	echo '</p></form>';
+	goede_hosting_redirects_pagination( '404', $total, $per_page, $paged, $search );
+	// phpcs:enable
+}
+
+/**
+ * Redirects page, tab "Importeren en exporteren".
+ *
+ * @param array $ctx Table names, counts, paging and search.
+ */
+function goede_hosting_redirects_tab_import( $ctx ) {
+	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only view parameters.
+	global $wpdb;
+	$t        = $ctx['t'];
+	$counts   = $ctx['counts'];
+	$paged    = $ctx['paged'];
+	$per_page = $ctx['per_page'];
+	$search   = $ctx['search'];
+	$like     = $ctx['like'];
+	echo '<h2>' . esc_html__( 'Importeren', 'goede-hosting' ) . '</h2><p>' . esc_html__( 'Plak regels of kies een bestand. Herkend worden:', 'goede-hosting' ) . '</p><ul style="list-style:disc;margin-left:20px">';
+	echo '<li>' . esc_html__( 'CSV: oud,nieuw[,code[,regex]] (ook met ; of tab)', 'goede-hosting' ) . '</li>';
+	echo '<li>' . esc_html__( 'Apache (.htaccess): Redirect, RedirectPermanent, RedirectMatch, RewriteRule … [R=301]', 'goede-hosting' ) . '</li>';
+	echo '<li>' . esc_html__( 'nginx: rewrite … permanent; en location = /oud { return 301 /nieuw; }', 'goede-hosting' ) . '</li></ul>';
+	echo '<form method="post" enctype="multipart/form-data" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_redirect_import">';
+	wp_nonce_field( 'gh_redirect_import' );
+	echo '<p><textarea name="text" rows="8" class="large-text code" placeholder="/oude-pagina,/nieuwe-pagina,301&#10;Redirect 301 /blog/oud /blog/nieuw"></textarea></p><p><input type="file" name="file" accept=".csv,.txt,.conf,.htaccess,text/csv,text/plain"></p>';
+	submit_button( __( 'Importeren', 'goede-hosting' ) );
+	echo '</form><p class="description">' . esc_html__( 'Een adres dat al een doorverwijzing heeft, krijgt de nieuwe. Uit Yoast of Rank Math importeren kan bij Goede Hosting > SEO-overzicht.', 'goede-hosting' ) . '</p>';
+	echo '<h2>' . esc_html__( 'Exporteren', 'goede-hosting' ) . '</h2><p>';
+	foreach ( array(
+		'csv'    => __( 'CSV (Excel)', 'goede-hosting' ),
+		'apache' => __( 'Apache (.htaccess)', 'goede-hosting' ),
+		'nginx'  => __( 'nginx', 'goede-hosting' ),
+	) as $format => $label ) {
+		echo '<a class="button" href="' . esc_url( wp_nonce_url( add_query_arg( array( 'action' => 'gh_redirect_export', 'format' => $format ), admin_url( 'admin-post.php' ) ), 'gh_redirect_export' ) ) . '">' . esc_html( $label ) . '</a> '; // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+	}
+	echo '</p><p class="description">' . esc_html__( 'In de server zetten is sneller dan via WordPress, maar dan tellen de bezoeken hier niet mee.', 'goede-hosting' ) . '</p>';
+	// phpcs:enable
+}
+
+/**
+ * Redirects page, tab "Doorverwijzingen".
+ *
+ * @param array $ctx Table names, counts, paging and search.
+ */
+function goede_hosting_redirects_tab_list( $ctx ) {
+	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only view parameters.
+	global $wpdb;
+	$t        = $ctx['t'];
+	$counts   = $ctx['counts'];
+	$paged    = $ctx['paged'];
+	$per_page = $ctx['per_page'];
+	$search   = $ctx['search'];
+	$like     = $ctx['like'];
+	$edit_id  = absint( $_GET['edit'] ?? 0 );
+	$current  = $edit_id ? $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['redirects']} WHERE id = %d", $edit_id ) ) : null; // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table.
+	$source   = isset( $_GET['source'] ) ? sanitize_text_field( wp_unslash( $_GET['source'] ) ) : ( $current ? $current->source : '' );
+	$target   = isset( $_GET['target'] ) ? sanitize_text_field( wp_unslash( $_GET['target'] ) ) : ( $current ? $current->target : '' );
+	$code     = $current ? (int) $current->code : 301;
+	echo '<h2>' . esc_html( $current ? __( 'Doorverwijzing bewerken', 'goede-hosting' ) : __( 'Doorverwijzing toevoegen', 'goede-hosting' ) ) . '</h2>';
+	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_redirect_save"><input type="hidden" name="id" value="' . esc_attr( (string) ( $current ? (int) $current->id : 0 ) ) . '">';
+	wp_nonce_field( 'gh_redirect_save' );
+	echo '<table class="form-table" role="presentation"><tbody>';
+	printf( '<tr><th scope="row"><label for="gh-r-source">%1$s</label></th><td><input type="text" class="large-text code" id="gh-r-source" name="source" value="%2$s" placeholder="/oude-pagina/" required><p class="description">%3$s</p></td></tr>', esc_html__( 'Oud adres', 'goede-hosting' ), esc_attr( $source ), esc_html__( 'Het pad op deze site, of het hele adres. Hoofdletters en een / aan het eind maken niet uit.', 'goede-hosting' ) );
+	printf( '<tr><th scope="row"><label for="gh-r-target">%1$s</label></th><td><input type="text" class="large-text code" id="gh-r-target" name="target" value="%2$s" placeholder="/nieuwe-pagina/"><p class="description">%3$s</p></td></tr>', esc_html__( 'Nieuw adres', 'goede-hosting' ), esc_attr( $target ), esc_html__( 'Een pad op deze site of een adres op een andere site. Leeg bij 410.', 'goede-hosting' ) );
+	echo '<tr><th scope="row"><label for="gh-r-code">' . esc_html__( 'Soort', 'goede-hosting' ) . '</label></th><td><select id="gh-r-code" name="code">';
+	foreach ( goede_hosting_redirect_codes() as $value => $label ) {
+		echo '<option value="' . esc_attr( (string) $value ) . '"' . selected( $code, $value, false ) . '>' . esc_html( $label ) . '</option>';
+	}
+	echo '</select></td></tr>';
+	printf(
+		'<tr><th scope="row">%1$s</th><td><label><input type="checkbox" name="regex" value="1"%2$s> %3$s</label><p class="description">%4$s</p></td></tr>',
+		esc_html__( 'Patroon', 'goede-hosting' ),
+		checked( $current && $current->regex, true, false ),
+		esc_html__( 'Oud adres is een reguliere expressie', 'goede-hosting' ),
+		esc_html__( 'Voor gevorderden. Voorbeeld: ^/blog/(.*)$ naar /nieuws/$1. Hoogstens 250 tekens.', 'goede-hosting' )
+	);
+	printf( '<tr><th scope="row"><label for="gh-r-note">%1$s</label></th><td><input type="text" class="regular-text" id="gh-r-note" name="note" value="%2$s"></td></tr>', esc_html__( 'Notitie', 'goede-hosting' ), esc_attr( $current ? $current->note : '' ) );
+	echo '</tbody></table>';
+	submit_button( $current ? __( 'Bijwerken', 'goede-hosting' ) : __( 'Toevoegen', 'goede-hosting' ), 'primary', 'submit', false );
+	if ( $current || '' !== $source ) {
+		echo ' <a class="button" href="' . esc_url( goede_hosting_redirects_url() ) . '">' . esc_html__( 'Annuleren', 'goede-hosting' ) . '</a>';
+	}
+	echo '</form><hr>';
+
+	$where = '' !== $search ? $wpdb->prepare( 'WHERE source LIKE %s OR target LIKE %s OR note LIKE %s', $like, $like, $like ) : '';
+	$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['redirects']} {$where}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table, $where prepared.
+	$rows  = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t['redirects']} {$where} ORDER BY id DESC LIMIT %d OFFSET %d", $per_page, ( $paged - 1 ) * $per_page ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table, $where prepared.
+	goede_hosting_redirects_search_box( 'redirects', $search );
+	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_redirect_delete">';
+	wp_nonce_field( 'gh_redirect_delete' );
+	echo '<table class="widefat striped"><thead><tr><td class="check-column"><input type="checkbox" onclick="this.closest(\'table\').querySelectorAll(\'tbody input\').forEach(c=>c.checked=this.checked)"></td><th>' . esc_html__( 'Oud adres', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Nieuw adres', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Soort', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Herkomst', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Gebruikt', 'goede-hosting' ) . '</th><th></th></tr></thead><tbody>';
+	if ( ! $rows ) {
+		echo '<tr><td colspan="7">' . esc_html__( 'Nog geen doorverwijzingen. Verandert het adres van een pagina, dan komt er vanzelf een bij.', 'goede-hosting' ) . '</td></tr>';
+	}
+	foreach ( $rows as $row ) {
+		printf(
+			'<tr><th class="check-column"><input type="checkbox" name="ids[]" value="%1$d"></th><td><code>%2$s</code>%3$s%4$s</td><td>%5$s</td><td>%6$d</td><td>%7$s</td><td>%8$s</td><td><a href="%9$s">%10$s</a> | <a class="submitdelete" href="%11$s">%12$s</a></td></tr>',
+			(int) $row->id,
+			esc_html( $row->source ),
+			$row->regex ? ' <span class="description">(' . esc_html__( 'patroon', 'goede-hosting' ) . ')</span>' : '',
+			'' !== $row->note ? '<br><span class="description">' . esc_html( $row->note ) . '</span>' : '',
+			'' !== $row->target ? '<code>' . esc_html( $row->target ) . '</code>' : '—',
+			(int) $row->code,
+			esc_html( $row->origin ),
+			esc_html( (int) $row->hits . '× · ' . goede_hosting_redirects_when( $row->last_hit ) ),
+			esc_url( goede_hosting_redirects_url( 'redirects', array( 'edit' => (int) $row->id ) ) ),
+			esc_html__( 'Bewerken', 'goede-hosting' ),
+			esc_url( wp_nonce_url( add_query_arg( array( 'action' => 'gh_redirect_delete', 'ids[]' => (int) $row->id ), admin_url( 'admin-post.php' ) ), 'gh_redirect_delete' ) ), // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+			esc_html__( 'Verwijderen', 'goede-hosting' )
+		);
+	}
+	echo '</tbody></table><p>';
+	submit_button( __( 'Selectie verwijderen', 'goede-hosting' ), 'secondary', 'submit', false );
+	echo '</p></form>';
+	goede_hosting_redirects_pagination( 'redirects', $total, $per_page, $paged, $search );
+	// phpcs:enable
 }

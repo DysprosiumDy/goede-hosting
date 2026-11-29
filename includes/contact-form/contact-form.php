@@ -193,6 +193,7 @@ require_once __DIR__ . '/spam.php';
 require_once __DIR__ . '/webhooks.php';
 require_once __DIR__ . '/templates.php';
 require_once __DIR__ . '/render.php';
+require_once __DIR__ . '/client-ip.php';
 require_once __DIR__ . '/handler.php';
 require_once __DIR__ . '/submissions.php';
 require_once __DIR__ . '/privacy.php';

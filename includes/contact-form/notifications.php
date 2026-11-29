@@ -9,8 +9,9 @@
  *   {veld:<naam>}  one answer           {alle_velden}  every answer
  *   {formulier}    title of the form    {pagina}       page it was sent from
  *   {datum}        date and time        {inzending}    link to the submission (admin)
- * A recipient can be {veld:<naam>} of an e-mail field (a confirmation to the
- * sender); per-IP and site-wide limits keep that from being abused.
+ * Recipients are fixed addresses only. There is no confirmation mail to the
+ * visitor: an address typed into the form would let anyone make the site mail any
+ * address (with text they wrote) from the client's domain.
  * Without notifications the form sends the standard mail, as the contact form does.
  *
  * Confirmation: a message (default), a page (editors) or an external URL
@@ -40,9 +41,7 @@ function goede_hosting_form_sanitize_notifications( $value ) {
 		}
 		$to = array();
 		foreach ( preg_split( '/[\s,;]+/', (string) ( $n['to'] ?? '' ) ) as $address ) {
-			if ( preg_match( '/^\{veld:([a-z0-9_-]+)\}$/', $address, $m ) ) {
-				$to[] = '{veld:' . $m[1] . '}';
-			} elseif ( is_email( $address ) ) {
+			if ( is_email( $address ) ) {
 				$to[] = sanitize_email( $address );
 			}
 		}
@@ -140,11 +139,7 @@ function goede_hosting_form_send_notifications( $context ) {
 	foreach ( $notifications as $n ) {
 		$to = array();
 		foreach ( array_filter( array_map( 'trim', explode( ',', (string) $n['to'] ) ) ) as $address ) {
-			if ( preg_match( '/^\{veld:([a-z0-9_-]+)\}$/', $address, $m ) ) {
-				// Only e-mail fields can be a recipient.
-				$field   = $context['fields'][ $m[1] ] ?? null;
-				$address = $field && 'email' === $field['type'] ? (string) ( $context['values'][ $m[1] ] ?? '' ) : '';
-			}
+			// Fixed addresses only (a {veld:…} recipient saved by an older version is skipped).
 			if ( is_email( $address ) ) {
 				$to[] = $address;
 			}
