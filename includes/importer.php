@@ -666,6 +666,7 @@ function goede_hosting_importer_read_package( $dir ) {
 	return array(
 		'generated' => isset( $manifest['generated'] ) && is_string( $manifest['generated'] ) ? sanitize_text_field( $manifest['generated'] ) : '',
 		'company'   => $company,
+		'seo'       => isset( $manifest['seo'] ) && is_array( $manifest['seo'] ) ? $manifest['seo'] : array(),
 		'media'     => $media,
 		'pages'     => $ordered,
 	);
@@ -1011,6 +1012,7 @@ function goede_hosting_importer_run( $dir, $include_keys, $overwrite ) {
 		'warnings'  => array(),
 		'company'   => array(),
 		'front'     => 0,
+		'seo'       => false,
 	);
 
 	// Media first, so the pages can point to them.
@@ -1135,6 +1137,11 @@ function goede_hosting_importer_run( $dir, $include_keys, $overwrite ) {
 		if ( $new !== $current ) {
 			update_option( 'goedehosting_company', $new );
 		}
+	}
+
+	// SEO settings (module "seo"): only when the site has none yet, unless "overschrijven" was ticked.
+	if ( ! empty( $package['seo'] ) && function_exists( 'goede_hosting_seo_apply_settings' ) ) {
+		$result['seo'] = goede_hosting_seo_apply_settings( $package['seo'], $overwrite );
 	}
 
 	return $result;
@@ -1334,6 +1341,9 @@ function goede_hosting_importer_render_result() {
 	$result = get_transient( goede_hosting_importer_key( 'result' ) );
 	if ( ! is_array( $result ) ) {
 		echo '<p>' . esc_html__( 'Er is geen recent importresultaat.', 'goede-hosting' ) . '</p>';
+		if ( ! empty( $result['seo'] ) ) {
+			echo '<p>' . esc_html__( 'SEO-instellingen overgenomen.', 'goede-hosting' ) . '</p>';
+		}
 		echo '<p><a class="button" href="' . esc_url( goede_hosting_importer_url() ) . '">' . esc_html__( 'Nieuw pakket uploaden', 'goede-hosting' ) . '</a></p>';
 		return;
 	}

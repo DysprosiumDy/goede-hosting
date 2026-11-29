@@ -96,7 +96,14 @@ function goede_hosting_seo_context() {
 		$context['canonical'] = $link ? (string) $link : '';
 	}
 
-	// Page 2, 3 … of an archive: its own URL as canonical, optionally noindex.
+	// Page 2, 3 … of an archive: a page number in the title (no duplicate titles),
+	// its own URL as canonical, optionally noindex.
+	/* translators: %d: page number. */
+	$page_label = sprintf( __( 'Pagina %d', 'goede-hosting' ), $paged );
+	if ( $paged > 1 && ! is_singular() && '' !== $context['title'] && false === strpos( $context['title'], $page_label ) ) {
+		$parts            = explode( ' ' . $s['sep'] . ' ', $context['title'], 2 );
+		$context['title'] = $parts[0] . ' ' . $s['sep'] . ' ' . $page_label . ( isset( $parts[1] ) ? ' ' . $s['sep'] . ' ' . $parts[1] : '' );
+	}
 	if ( $paged > 1 && '' !== $context['canonical'] && ! is_singular() ) {
 		$context['canonical'] = trailingslashit( $context['canonical'] ) . user_trailingslashit( 'page/' . $paged, 'paged' );
 		if ( ! empty( $s['noindex']['paged'] ) ) {
@@ -131,9 +138,10 @@ function goede_hosting_seo_post_context( $context, $post, $kind ) {
 	if ( ! $post instanceof WP_Post ) {
 		return $context;
 	}
-	$s       = goede_hosting_seo_settings();
-	$title   = wp_specialchars_decode( get_the_title( $post ), ENT_QUOTES );
-	$auto    = goede_hosting_seo_post_auto( $post );
+	$s     = goede_hosting_seo_settings();
+	$title = wp_specialchars_decode( get_the_title( $post ), ENT_QUOTES );
+	// A password-protected page shows nothing of its content before the password.
+	$auto    = post_password_required( $post ) ? '' : goede_hosting_seo_post_auto( $post );
 	$values  = array(
 		'titel'        => $title,
 		'samenvatting' => $auto,
@@ -304,7 +312,7 @@ function goede_hosting_seo_head() {
 		}
 	}
 
-	$url = '' !== $c['canonical'] ? $c['canonical'] : home_url( add_query_arg( array() ) );
+	$url = '' !== $c['canonical'] ? $c['canonical'] : goede_hosting_seo_current_url();
 	$og  = array(
 		'og:locale'      => get_locale(),
 		'og:type'        => $c['type'],

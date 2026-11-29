@@ -25,6 +25,20 @@
   - WordPress' own XML sitemap tuned: no noindex content, no double front page, lastmod, author sitemap only when indexed.
   - Extra robots.txt lines, `/llms.txt`, Google and Bing verification (pasting the whole tag works).
   - Settings in Goede Hosting > SEO.
+  - **Schema (JSON-LD)**: one linked graph per page: organisation (type, logo, profiles, opening hours, price range in the settings; address, phone, e-mail and KvK from Bedrijfsgegevens), website with search, page (automatic or chosen per page), breadcrumbs, article with author, FAQ from Details blocks with a question. A checklist on the settings page shows what is missing. Filter `goede_hosting_seo_schema_graph` for extra nodes.
+  - **Breadcrumbs**: block "Kruimelpad" and `[goedehosting_kruimelpad]`.
+  - **Redirects** (Goede Hosting > Doorverwijzingen): 301/302/307/410, exact or regular expression (length and backtrack limited, host-less targets stay on the site); automatic redirects when the address of a page, post or term changes (children too, chains shortened); a 404 list without IP addresses with one-click redirect and a suggested page; import and export as CSV, Apache and nginx.
+  - **Content analysis** in the editor (panel "SEO-analyse"): SEO checks with up to five keyphrases and Dutch readability (sentence and paragraph length, subheadings, passive voice, transition words, Flesch-Douma), scores, the three things to do first, link suggestions and the number of pages linking here. The page is rendered on the server first, so theme blocks count.
+  - **SEO-overzicht**: all pages in one table, title, description, keyphrase and noindex editable in bulk, problems per page (also pages no page links to, images without alt) with filters.
+  - **Import from Yoast SEO and Rank Math**: page and term fields (variables converted), keyphrases, robots, social fields, redirects; only empty fields unless overwriting is chosen.
+  - **IndexNow** (opt-in): new and changed pages are reported to Bing and the other IndexNow engines in the background.
+  - **Faster to use**: fix buttons in "Eerst doen" (keyphrase, suggested title, take over the automatic description, point out the image without alt, the long paragraph or the extra H1); "Invoegen" for link suggestions; keyphrases as tags with a suggestion from the title; the score in the panel title and in the pre-publish check; contact, privacy and similar pages skip the keyphrase and length checks (also a toggle per page).
+  - **Safer for clients**: page type, noindex, nofollow and canonical only for administrators (group "Geavanceerd", also enforced in the REST API); a notice when a page is on noindex.
+  - **Go-live checklist** on the SEO settings page; **settings export/import** as JSON (optionally with redirects), SEO settings in content packages (`"seo"` in manifest.json) and the filter `goede_hosting_seo_defaults` for presets.
+  - **Trash**: a published page that is thrown away redirects to its parent (or 410), with a notice; restoring it removes the redirect.
+  - More accurate analysis: the automatic description of the unsaved content, the theme's own H1, links from the header, footer and menus count, exact link matching (a link to a child page is not a link to the parent), better passive voice detection, density per occurrence, the same limits in the editor and the overview.
+  - 404 list without bot probes, visits with a referring site first, the oldest entry makes room when full. Archive page 2+ gets "Pagina 2" in the title. No more sitelinks search box in the schema (Google stopped using it).
+  - Security: redirects never touch the REST API, sitemap, robots.txt or the IndexNow key; redirect loops are refused or skipped; a new page can use an address that had a redirect; imported Yoast/Rank Math patterns work; password-protected pages give nothing of their content away; IndexNow checks noindex when sending.
 - Hidden fields always use the value set in the builder (a visitor can't change them).
 
 ## 1.1.1 (2026-11-28)

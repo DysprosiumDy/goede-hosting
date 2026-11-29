@@ -1,0 +1,31 @@
+/* Goede Hosting SEO: breadcrumbs (block "Kruimelpad"). Colours come from the theme. */
+.gh-crumbs ol {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35em;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-size: 0.875em;
+}
+
+.gh-crumbs li {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+	margin: 0;
+}
+
+.gh-crumbs li + li::before {
+	content: "›";
+	opacity: 0.6;
+}
+
+.gh-crumbs a {
+	color: inherit;
+	text-underline-offset: 0.2em;
+}
+
+.gh-crumbs [aria-current] {
+	opacity: 0.75;
+}

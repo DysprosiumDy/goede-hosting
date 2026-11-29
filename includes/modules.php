@@ -95,7 +95,7 @@ function goede_hosting_register_core_modules() {
 		'seo',
 		array(
 			'label'       => __( 'SEO', 'goede-hosting' ),
-			'description' => __( 'Titels, beschrijvingen, Google- en socialvoorbeeld, noindex, canonical, Open Graph, sitemap, robots.txt en llms.txt. Werkt zonder instellen; zwijgt als er al een andere SEO-plugin actief is.', 'goede-hosting' ),
+			'description' => __( 'Titels, beschrijvingen, Google- en socialvoorbeeld, schema, kruimelpad, doorverwijzingen en 404-lijst, inhoudsanalyse met leesbaarheid, SEO-overzicht, import uit Yoast/Rank Math, IndexNow, sitemap, robots.txt en llms.txt. Werkt zonder instellen; zwijgt als er al een andere SEO-plugin actief is.', 'goede-hosting' ),
 			'file'        => 'seo/seo.php',
 			'settings'    => 'admin.php?page=goede-hosting-seo',
 		)

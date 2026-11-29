@@ -13,7 +13,13 @@
  *  - head.php      <title>, description, robots, canonical, Open Graph, X, verification
  *  - sitemap.php   tunes the XML sitemap of WordPress itself (/wp-sitemap.xml)
  *  - files.php     robots.txt additions and /llms.txt
+ *  - schema.php    one JSON-LD graph (organisation, website, page, article, breadcrumbs, FAQ)
+ *  - breadcrumbs.php  breadcrumb trail, block "Kruimelpad" and shortcode
+ *  - redirects.php redirects, automatic redirects on a changed address, 404 log
+ *  - indexnow.php  tells Bing, Yandex and others about new and changed pages at once
+ *  - analysis.php  server side of the content analysis in the editor (rendered HTML, links)
  *  - settings.php  the settings page
+ *  - redirects-admin.php, overview.php, import.php  the other admin pages
  *
  * When another SEO plugin is active (Yoast, Rank Math, AIOSEO, SEOPress, The SEO
  * Framework, Slim SEO) this module outputs nothing on the front end, so nothing is
@@ -36,7 +42,7 @@ const GOEDE_HOSTING_SEO_AUTO_VERSION = '2';
  * @return array
  */
 function goede_hosting_seo_defaults() {
-	return array(
+	$defaults = array(
 		'sep'          => '·',
 		'titles'       => array(
 			'home'    => '{sitenaam} {scheiding} {slogan}',
@@ -65,7 +71,27 @@ function goede_hosting_seo_defaults() {
 		'robots_extra' => '',
 		'llms'         => true,
 		'llms_intro'   => '',
+		'schema'       => array(
+			'type'        => 'Organization',
+			'name'        => '',
+			'logo'        => 0,
+			'same_as'     => '',
+			'hours'       => '',
+			'price_range' => '',
+			'country'     => 'NL',
+			'crumb_home'  => 'Home',
+		),
+		'redirects'    => array(
+			'auto'    => true,
+			'log_404' => true,
+		),
+		'indexnow'     => array(
+			'on'  => false,
+			'key' => '',
+		),
 	);
+	// A preset for new sites (theme, mu-plugin): these defaults count until the settings are saved.
+	return (array) apply_filters( 'goede_hosting_seo_defaults', $defaults );
 }
 
 /**
@@ -80,7 +106,7 @@ function goede_hosting_seo_settings() {
 		$saved    = is_array( $saved ) ? $saved : array();
 		$defaults = goede_hosting_seo_defaults();
 		$settings = array_replace( $defaults, $saved );
-		foreach ( array( 'titles', 'noindex', 'verify' ) as $group ) {
+		foreach ( array( 'titles', 'noindex', 'verify', 'schema', 'redirects', 'indexnow' ) as $group ) {
 			$settings[ $group ] = array_replace( $defaults[ $group ], is_array( $saved[ $group ] ?? null ) ? $saved[ $group ] : array() ); // array_replace: keeps the key "404" (array_merge would renumber it).
 		}
 	}
@@ -224,10 +250,74 @@ function goede_hosting_seo_trim( $text, $length = 155 ) {
 	return rtrim( $cut, ' ,.;:-–—' ) . '…';
 }
 
+/**
+ * URL of the current request: scheme and host of the site (never the Host header),
+ * path and query as requested (works in a subfolder install too).
+ *
+ * @return string
+ */
+function goede_hosting_seo_current_url() {
+	$home = wp_parse_url( home_url( '/' ) );
+	$uri  = isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '/'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- escaped with esc_url / esc_url_raw.
+	$base = ( $home['scheme'] ?? 'https' ) . '://' . ( $home['host'] ?? '' ) . ( isset( $home['port'] ) ? ':' . $home['port'] : '' );
+	return esc_url_raw( $base . '/' . ltrim( (string) $uri, '/' ) );
+}
+
+/**
+ * Width of a title in Google's results (Arial 20px), approximately, in pixels.
+ * Google cuts titles at about 580 pixels; the editor measures the same way.
+ *
+ * @param string $text Title.
+ * @return float
+ */
+function goede_hosting_seo_title_width( $text ) {
+	$widths = array(
+		array( 4.4, "il.,;:!|'" ),
+		array( 5.6, ' fjtrI·/()[]-' ),
+		array( 10.0, 'cksvxyzJ' ),
+		array( 14.4, 'wCDGHNOQU' ),
+		array( 16.7, 'mM' ),
+		array( 18.9, 'W—' ),
+	);
+	$width  = 0;
+	foreach ( preg_split( '//u', (string) $text, -1, PREG_SPLIT_NO_EMPTY ) as $char ) {
+		$found = null;
+		foreach ( $widths as $pair ) {
+			if ( false !== mb_strpos( $pair[1], $char ) ) {
+				$found = $pair[0];
+				break;
+			}
+		}
+		if ( null === $found ) {
+			$found = preg_match( '/\p{Lu}/u', $char ) ? 13.3 : 11.1;
+		}
+		$width += $found;
+	}
+	return $width;
+}
+
+/**
+ * Number of words in content (HTML, block comments and shortcodes left out; works for é, ë …).
+ *
+ * @param string $content Content.
+ * @return int
+ */
+function goede_hosting_seo_word_count( $content ) {
+	return (int) preg_match_all( "/[\p{L}\p{N}][\p{L}\p{N}'’-]*/u", wp_strip_all_tags( strip_shortcodes( (string) $content ) ) );
+}
+
 require_once __DIR__ . '/meta.php';
 require_once __DIR__ . '/head.php';
 require_once __DIR__ . '/sitemap.php';
 require_once __DIR__ . '/files.php';
+require_once __DIR__ . '/schema.php';
+require_once __DIR__ . '/breadcrumbs.php';
+require_once __DIR__ . '/redirects.php';
+require_once __DIR__ . '/indexnow.php';
+require_once __DIR__ . '/analysis.php';
 if ( is_admin() ) {
 	require_once __DIR__ . '/settings.php';
+	require_once __DIR__ . '/redirects-admin.php';
+	require_once __DIR__ . '/overview.php';
+	require_once __DIR__ . '/import.php';
 }

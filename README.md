@@ -74,8 +74,91 @@ plugin is active: Yoast SEO, Rank Math, All in One SEO, SEOPress, The SEO Framew
 - **robots.txt**: extra lines from the settings (a real `robots.txt` file on the server wins). **llms.txt**:
   `/llms.txt` with the site description and the indexable pages with their descriptions (cached a day).
 - **Verification**: Google Search Console and Bing codes (pasting the whole meta tag works).
+- **Schema (JSON-LD)**: one `@graph` per page, nodes linked by `@id`: the organisation (type chosen in the settings:
+  Organization, LocalBusiness and sub-types, or Person) with logo, e-mail, phone, address and KvK number from
+  Bedrijfsgegevens, profiles (`sameAs`), opening hours ("ma-vr 09:00-17:00") and price range; WebSite;
+  WebPage (CollectionPage, SearchResultsPage, ProfilePage automatically, or a type chosen per page: Over ons, Contact,
+  Veelgestelde vragen …); BreadcrumbList; Article with author on posts; FAQ from Details blocks whose summary ends in
+  "?" (Google shows FAQ results only for a few kinds of sites; other search engines and AI assistants still read it).
+  Password-protected pages give nothing of their content away (no FAQ, word count or automatic description). The settings page lists what is still missing (logo, phone, address, unreadable opening hours …). Add nodes with
+  `goede_hosting_seo_schema_graph` (`$graph, $context, $ids`); `goede_hosting_seo_blocks( $post, $names )` returns the
+  page's blocks (inner blocks and synced patterns included). The goedehosting-nl theme adds its services and packages
+  as Service + Offer this way. Off: `add_filter( 'goede_hosting_seo_schema_enabled', '__return_false' )`.
+- **Breadcrumbs**: block **Kruimelpad** (`goede-hosting/kruimelpad`, options: show home, show current page) and
+  `[goedehosting_kruimelpad]`. Home > parent pages > page; posts: posts page > first category; terms: their parents.
+  Same trail as in the schema. Filter `goede_hosting_seo_breadcrumbs`; label of the first step in the settings.
+- **Redirects** (Goede Hosting > Doorverwijzingen, administrators; work even next to another SEO plugin): 301, 302, 307
+  and 410, exact (case and trailing slash don't matter; the visitor's query string goes along) or a regular expression
+  (`^/blog/(.*)$` to `/nieuws/$1`; at most 250 characters, run with a low backtrack limit; a target without its own
+  host always stays on the site; a rule whose result would match itself again is skipped, and A → B is refused when
+  B → A exists). Only GET/HEAD requests; never wp-admin, the REST API, the sitemap, robots.txt, llms.txt or the
+  IndexNow key file. Hits and last use per redirect.
+  Stored in the table `{prefix}gh_redirects`.
+  - **Automatic**: when the address of a published page, post, category or tag changes, the old address redirects
+    (children of a moved page too); chains are shortened and moving back removes the redirect away from it. A new
+    page that gets an address used before frees it. A published page or post that goes to the trash redirects to its
+    parent page (posts: the first category or the posts page), otherwise 410; a notice says so, with a link to change
+    it. Restoring it removes that redirect.
+  - **Niet gevonden**: addresses that gave a 404, with count, referring site (host only) and last time; no IP addresses
+    or browsers. Bot probes (`.env`, `*.php`, `wp-admin/…`, `phpmyadmin` …) are not recorded (filter
+    `goede_hosting_seo_404_is_probe`); visits with a referring site come first. "Doorverwijzen" opens the form with a
+    suggested page. At most 1000 rows: when full the least seen entry makes room; cleaned up daily (90 days).
+    Table `{prefix}gh_404`. Both can be switched off in the SEO settings.
+  - **Import / export**: CSV, Apache (`Redirect`, `RedirectMatch`, `RewriteRule … [R=301]`) and nginx (`rewrite`,
+    `location … { return 301 … }`), pasted or as a file (max 1 MB); export as CSV (formula injection blocked), Apache or
+    nginx.
+- **Content analysis** (editor panel "SEO-analyse", its score in the title; the same summary in the pre-publish
+  check): the page is rendered on the server as visitors see it (unsaved content included; REST route
+  `goede-hosting/v1/seo/analyse`, only for users who may edit the post) and checked in the browser. The server also
+  sends the automatic description of the unsaved content, whether the theme's template prints an H1 itself, and
+  whether the header, footer or a menu links to the page (counts as linked; cached, cleared when a template part,
+  navigation or menu changes).
+  - SEO: keyphrases (field "Zoekwoorden" as tags, at most 5, the first is the main one; a suggestion from the title)
+    in the SEO title (best at the start), description, address, first paragraph, a subheading, an image alt text and
+    the text (density 0.5–3 %, counted per occurrence), with Dutch word endings; the same keyphrase on another page; text length; description and title
+    length; internal and outgoing links; images without alt text; more than one H1; skipped heading levels; how many
+    pages link here.
+  - Readability (Dutch): sentences over 20 words, paragraphs over 150 words, text over 300 words without a subheading,
+    passive voice (worden/werd, and is/zijn with a -d/-t participle; not "is gegaan", "wordt gezond"), transition
+    words, three sentences in a row with the same start, Flesch-Douma reading ease.
+  - Scores for SEO and readability and "Eerst doen" (the three most important points) with fix buttons: choose a
+    keyphrase, suggest a title with it, take over and edit the automatic description, point out the image without alt
+    text, the long paragraph or the extra H1, show link suggestions. Link suggestions can be inserted ("Lees ook: …"
+    after the selected block) or copied.
+  - "Hoeft niet te scoren": contact, privacy, terms, thank-you pages and the like (recognised by their address, the
+    WordPress privacy page or page type Contact; filter `goede_hosting_seo_light_slugs`) skip the keyphrase, length
+    and link checks, here and in the overview. A toggle per page overrides it (`_gh_seo_profile`).
+  - The same limits everywhere: title 580 pixels (Arial 20px, also in the overview), text 250 words for pages and 300
+    for posts ("little text" in the overview below half of that).
+  - Keyphrases are only in the editor's REST data, not public.
+- **Advanced fields** (page type, noindex, nofollow, canonical) are in a collapsed group "Geavanceerd" for users with
+  `manage_options` (filter `goede_hosting_seo_advanced_capability`); others don't see them and can't change them
+  through the REST API either. A page on noindex shows a notice to everyone.
+- **SEO-overzicht** (Goede Hosting > SEO-overzicht, administrators): all pages and posts in one table with SEO title,
+  description, keyphrase and noindex editable in bulk, and per page what needs attention (no keyphrase, automatic
+  description, too long, little text, images without alt, no page linking to it, noindex). Click a problem to filter;
+  the number of images in the media library without alt text.
+- **Import from Yoast SEO and Rank Math** (tab in SEO-overzicht): SEO title and description (variables converted),
+  keyphrases, noindex/nofollow, canonical, social title/description/image, page type, categories and tags, and
+  redirects (Yoast Premium, Rank Math). Fills only empty fields unless "Bestaande overschrijven" is ticked; the other
+  plugin's data stays.
+- **Go-live checklist** at the top of Goede Hosting > SEO: search engines allowed, permalinks, Search Console code,
+  home page description, social image, site icon, privacy page, company details for the schema; links to fix each,
+  and to submit the sitemap in Search Console and Bing.
+- **Settings to another site**: download them as JSON (optionally with the redirects) and import them on another
+  site. Images, logo, verification codes and the IndexNow key stay per site. For new sites: an `"seo"` object in a
+  content package's `manifest.json` (applied when the site has no SEO settings yet, or with "overschrijven"), or the
+  filter `goede_hosting_seo_defaults`.
+- **Archive page 2, 3 …** always get "Pagina 2" in the title (no duplicate titles).
+- **IndexNow** (opt-in): new and changed pages are sent to api.indexnow.org a minute after saving (Bing, Yandex,
+  Seznam, Naver …), in the background; the key is made once and served at `/{key}.txt`. Nothing is sent for noindex
+  pages, from a site that discourages search engines, from a local/test address or when another SEO plugin is active.
+  The settings page shows the last result.
 - Filters: `goede_hosting_seo_post_types`, `goede_hosting_seo_taxonomies`, `goede_hosting_seo_context` (everything that
-  goes into the head, per request).
+  goes into the head, per request), `goede_hosting_seo_schema_graph`, `goede_hosting_seo_schema_organization`,
+  `goede_hosting_seo_schema_enabled`, `goede_hosting_seo_breadcrumbs`, `goede_hosting_seo_log_404`,
+  `goede_hosting_seo_404_is_probe`, `goede_hosting_seo_light_slugs`, `goede_hosting_seo_advanced_capability`,
+  `goede_hosting_seo_defaults`.
 
 ## Company details (`company`)
 All empty until filled in (or set by a content package). Fields: `email`, `phone`, `phone_e164`, `whatsapp`, `address1`,

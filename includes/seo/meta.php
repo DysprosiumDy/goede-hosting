@@ -4,7 +4,8 @@
  *
  * Post meta (editor panel "SEO", for everyone who may edit that post):
  *   _gh_seo_title, _gh_seo_desc, _gh_seo_noindex, _gh_seo_nofollow,
- *   _gh_seo_canonical, _gh_seo_og_title, _gh_seo_og_desc, _gh_seo_og_image
+ *   _gh_seo_canonical, _gh_seo_og_title, _gh_seo_og_desc, _gh_seo_og_image,
+ *   _gh_seo_schema (page type for the schema), _gh_seo_keyphrase (focus keyphrases, one per line)
  * plus _gh_seo_auto: the automatic description, worked out from the content
  * when the post is saved (read-only in the editor).
  *
@@ -30,7 +31,59 @@ function goede_hosting_seo_post_fields() {
 		'_gh_seo_og_title'  => 'string',
 		'_gh_seo_og_desc'   => 'string',
 		'_gh_seo_og_image'  => 'integer',
+		'_gh_seo_schema'    => 'string',
+		'_gh_seo_keyphrase' => 'string',
+		'_gh_seo_profile'   => 'string',
 	);
+}
+
+/**
+ * Fields that can take a page out of search engines or point them elsewhere:
+ * only for users with the advanced capability (default: administrators).
+ *
+ * @return string[]
+ */
+function goede_hosting_seo_advanced_fields() {
+	return array( '_gh_seo_noindex', '_gh_seo_nofollow', '_gh_seo_canonical', '_gh_seo_schema' );
+}
+
+/**
+ * Whether the current user may change the advanced SEO fields.
+ *
+ * @return bool
+ */
+function goede_hosting_seo_can_advanced() {
+	return current_user_can( (string) apply_filters( 'goede_hosting_seo_advanced_capability', 'manage_options' ) );
+}
+
+/**
+ * Page addresses that don't need to score on keyphrases and text length
+ * (contact, privacy, terms, thank-you pages …).
+ *
+ * @return string[]
+ */
+function goede_hosting_seo_light_slugs() {
+	return (array) apply_filters(
+		'goede_hosting_seo_light_slugs',
+		array( 'contact', 'privacy', 'privacyverklaring', 'privacybeleid', 'privacy-policy', 'cookies', 'cookiebeleid', 'cookieverklaring', 'algemene-voorwaarden', 'voorwaarden', 'disclaimer', 'colofon', 'bedankt', 'dank-je', 'dankjewel', 'thank-you', 'thanks', 'sitemap', 'inloggen', 'account', 'mijn-account', 'winkelwagen', 'afrekenen', 'cart', 'checkout' )
+	);
+}
+
+/**
+ * Analysis profile of a post: 'light' (no keyphrase or length checks) or 'full'.
+ *
+ * @param WP_Post $post Post.
+ * @return string
+ */
+function goede_hosting_seo_profile( $post ) {
+	$own = (string) get_post_meta( $post->ID, '_gh_seo_profile', true );
+	if ( in_array( $own, array( 'light', 'full' ), true ) ) {
+		return $own;
+	}
+	$light = in_array( $post->post_name, goede_hosting_seo_light_slugs(), true )
+		|| (int) get_option( 'wp_page_for_privacy_policy' ) === $post->ID
+		|| 'ContactPage' === get_post_meta( $post->ID, '_gh_seo_schema', true );
+	return $light ? 'light' : 'full';
 }
 
 /**
@@ -46,9 +99,13 @@ function goede_hosting_seo_register_meta() {
 					'type'              => $kind,
 					'single'            => true,
 					'default'           => 'boolean' === $kind ? false : ( 'integer' === $kind ? 0 : '' ),
-					'show_in_rest'      => true,
+					// Keyphrases are a site's own strategy: only in the editor (edit context), not public.
+					'show_in_rest'      => '_gh_seo_keyphrase' === $key ? array( 'schema' => array( 'context' => array( 'edit' ) ) ) : true,
 					'sanitize_callback' => goede_hosting_seo_sanitizer( $key ),
 					'auth_callback'     => function ( $allowed, $meta_key, $post_id ) {
+						if ( in_array( $meta_key, goede_hosting_seo_advanced_fields(), true ) && ! goede_hosting_seo_can_advanced() ) {
+							return false;
+						}
 						return current_user_can( 'edit_post', $post_id );
 					},
 				)
@@ -88,6 +145,20 @@ function goede_hosting_seo_sanitizer( $key ) {
 			return 'rest_sanitize_boolean';
 		case '_gh_seo_og_image':
 			return 'absint';
+		case '_gh_seo_profile':
+			return function ( $value ) {
+				return in_array( (string) $value, array( 'light', 'full' ), true ) ? (string) $value : '';
+			};
+		case '_gh_seo_schema':
+			return function ( $value ) {
+				return array_key_exists( (string) $value, goede_hosting_seo_page_types() ) ? (string) $value : '';
+			};
+		case '_gh_seo_keyphrase':
+			return function ( $value ) {
+				// Up to five keyphrases, one per line (the first is the main one).
+				$lines = array_filter( array_map( 'trim', explode( "\n", sanitize_textarea_field( (string) $value ) ) ) );
+				return implode( "\n", array_slice( array_map( fn( $line ) => mb_substr( $line, 0, 80 ), $lines ), 0, 5 ) );
+			};
 		case '_gh_seo_canonical':
 			return function ( $value ) {
 				return esc_url_raw( trim( (string) $value ), array( 'https', 'http' ) );
@@ -116,10 +187,20 @@ function goede_hosting_seo_sanitizer( $key ) {
  * @return string Plain text, at most ~155 characters.
  */
 function goede_hosting_seo_auto_description( $post ) {
-	if ( '' !== trim( (string) $post->post_excerpt ) ) {
-		return goede_hosting_seo_trim( $post->post_excerpt );
+	return goede_hosting_seo_auto_from_html( (string) do_blocks( (string) $post->post_content ), (string) $post->post_excerpt );
+}
+
+/**
+ * Automatic description from rendered HTML (or the excerpt when there is one).
+ *
+ * @param string $html    Rendered content.
+ * @param string $excerpt Excerpt.
+ * @return string
+ */
+function goede_hosting_seo_auto_from_html( $html, $excerpt = '' ) {
+	if ( '' !== trim( (string) $excerpt ) ) {
+		return goede_hosting_seo_trim( $excerpt );
 	}
-	$html = (string) do_blocks( (string) $post->post_content );
 	$html = (string) preg_replace( '#<(nav|form|script|style|figure|header|h[1-6])\b[^>]*>.*?</\1>#is', ' ', $html );
 	preg_match_all( '#<p\b[^>]*>(.*?)</p>#is', $html, $m );
 	$text = '';
@@ -244,10 +325,11 @@ function goede_hosting_seo_editor_assets() {
 		return;
 	}
 	$s = goede_hosting_seo_settings();
+	wp_register_script( 'goede-hosting-seo-analysis', GOEDE_HOSTING_URL . 'assets/js/seo-analysis.js', array(), GOEDE_HOSTING_VERSION, true );
 	wp_enqueue_script(
 		'goede-hosting-seo-editor',
 		GOEDE_HOSTING_URL . 'assets/js/seo-editor.js',
-		array( 'wp-plugins', 'wp-element', 'wp-components', 'wp-data', 'wp-core-data', 'wp-block-editor', 'wp-editor' ),
+		array( 'wp-plugins', 'wp-element', 'wp-components', 'wp-data', 'wp-core-data', 'wp-block-editor', 'wp-blocks', 'wp-editor', 'wp-api-fetch', 'goede-hosting-seo-analysis' ),
 		GOEDE_HOSTING_VERSION,
 		true
 	);
@@ -266,6 +348,11 @@ function goede_hosting_seo_editor_assets() {
 				'frontPageId'  => 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_on_front' ) : 0,
 				'homeUrl'      => home_url( '/' ),
 				'defaultImage' => $image['url'] ?? '',
+				'pageTypes'    => goede_hosting_seo_page_types(),
+				'advanced'     => goede_hosting_seo_can_advanced(),
+				'lightSlugs'   => goede_hosting_seo_light_slugs(),
+				'privacyId'    => (int) get_option( 'wp_page_for_privacy_policy' ),
+				'overviewUrl'  => current_user_can( 'manage_options' ) ? admin_url( 'admin.php?page=goede-hosting-seo-overview' ) : '',
 			)
 		) . ';',
 		'before'
