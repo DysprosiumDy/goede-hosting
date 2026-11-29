@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 (2026-11-29)
+- **Content packages bring forms**: `"forms"` in `manifest.json` creates forms in Goede Hosting > Formulieren (fields, button text, confirmation; found by slug). A form changed by hand is left alone. Only structured fields, no HTML; recipient, notifications, webhook and external redirect never come from a package. The preview and the result list the forms.
+- Importer result: "SEO-instellingen overgenomen" is shown again (it was in the wrong branch).
+
 ## 1.2.0 (2026-11-28)
 - **Modules in the admin:** menu **Goede Hosting > Modules** to switch modules on and off (administrators), with descriptions, settings links and dependencies (switching a module on brings along what it needs; switching one off takes the modules that need it along). Code can still switch modules off for good (filter `goede_hosting_modules`). Other plugins add modules with `goede_hosting_register_module()` on `goede_hosting_register_modules`.
 - **Form builder** (module `contact-form`, now "Formulieren"): any number of forms in **Goede Hosting > Formulieren**, built in the block editor with the block "Formulierveld" and placed with the block "Goede Hosting Formulier" or `[goedehosting_formulier id="…"]`.

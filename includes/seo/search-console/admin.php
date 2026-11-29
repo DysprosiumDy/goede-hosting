@@ -162,7 +162,7 @@ function goede_hosting_gsc_page() {
 		echo '<p>' . sprintf( esc_html__( 'Gekoppeld met serviceaccount %s', 'goede-hosting' ), '<code>' . esc_html( $key['client_email'] ) . '</code>' ) . ( 'file' === $source ? ' ' . esc_html__( '(sleutelbestand uit wp-config.php)', 'goede-hosting' ) : '' ) . '</p>';
 		$property = (string) get_option( GOEDE_HOSTING_GSC_PROPERTY_OPTION, '' );
 		// Only once the connection works (else every visit would ask Google again).
-		$sites    = $data ? goede_hosting_gsc_properties() : array();
+		$sites = $data ? goede_hosting_gsc_properties() : array();
 		if ( ! is_wp_error( $sites ) && count( $sites ) > 1 ) {
 			$options = '';
 			foreach ( $sites as $site ) {

@@ -74,8 +74,8 @@ function goede_hosting_form_reserved_keys() {
  * @return array<string, array>
  */
 function goede_hosting_form_normalize_fields( $fields ) {
-	$types = goede_hosting_form_field_types();
-	$out   = array();
+	$types    = goede_hosting_form_field_types();
+	$out      = array();
 	$reserved = goede_hosting_form_reserved_keys();
 	foreach ( is_array( $fields ) ? $fields : array() as $key => $field ) {
 		$key = sanitize_key( (string) $key );

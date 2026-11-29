@@ -318,6 +318,11 @@ Block **Goede Hosting Contactformulier** (`goede-hosting/contact-form`: button t
 
 ## Content package (`importer`)
 A zip with `manifest.json`, `pages/<key>.html` (block markup) and `media/<file>` (jpg, png, webp, svg; max 20 MB in total).
+Forms (Goede Hosting > Formulieren, module `contact-form`): `"forms"` in `manifest.json`, each
+`{ "key", "slug", "title", "button", "success", "fields": [ { "key", "label", "type", "required", "placeholder", "help",
+"options", "default", "width", "summary" } ] }`. The importer writes the field blocks itself (no HTML from a package).
+Found by slug: created when missing, updated when unchanged since the last import, left alone when changed by hand
+(fields, button or confirmation). Recipient, notifications, webhook and external redirect never come from a package.
 SVGs are cleaned with an allowlist: only SVG elements in the SVG namespace (no script, foreignObject, HTML forms or meta,
 animations), attributes without a namespace plus `xlink:href`, links only inside the SVG (`#id`) or an embedded raster
 image, no CSS `url()` outside the SVG.

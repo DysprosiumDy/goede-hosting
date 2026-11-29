@@ -26,6 +26,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/importer-forms.php';
+
 
 /*
  * Two documented exceptions to the coding standard for this file:
@@ -773,7 +775,13 @@ function goede_hosting_importer_read_package( $dir ) {
 		}
 	}
 
+	$forms = goede_hosting_importer_read_forms( $manifest );
+	if ( is_wp_error( $forms ) ) {
+		return $forms;
+	}
+
 	return array(
+		'forms'     => $forms,
 		'generated' => isset( $manifest['generated'] ) && is_string( $manifest['generated'] ) ? sanitize_text_field( $manifest['generated'] ) : '',
 		'company'   => $company,
 		'seo'       => isset( $manifest['seo'] ) && is_array( $manifest['seo'] ) ? $manifest['seo'] : array(),
@@ -1123,6 +1131,7 @@ function goede_hosting_importer_run( $dir, $include_keys, $overwrite ) {
 		'company'   => array(),
 		'front'     => 0,
 		'seo'       => false,
+		'forms'     => array(),
 	);
 
 	// Media first, so the pages can point to them.
@@ -1219,6 +1228,9 @@ function goede_hosting_importer_run( $dir, $include_keys, $overwrite ) {
 			$result['created'][] = $link;
 		}
 	}
+
+	// Forms (module "contact-form").
+	$result = goede_hosting_importer_run_forms( $package['forms'], $result );
 
 	// Front page.
 	foreach ( $package['pages'] as $key => $page ) {
@@ -1379,6 +1391,22 @@ function goede_hosting_importer_render_preview( $state ) {
 	}
 	echo '</tbody></table>';
 
+	// Forms.
+	if ( $package['forms'] ) {
+		$labels = goede_hosting_importer_form_labels();
+		echo '<h2>' . esc_html__( 'Formulieren', 'goede-hosting' ) . '</h2>';
+		if ( ! defined( 'GOEDE_HOSTING_FORMULIER' ) ) {
+			echo '<p>' . esc_html__( 'De module Formulieren staat uit: de formulieren worden overgeslagen.', 'goede-hosting' ) . '</p>';
+		} else {
+			echo '<p>' . esc_html__( 'Alleen de velden, de knoptekst en de bevestiging. Waar inzendingen heen gaan (ontvanger, meldingen, webhook) stel je per site in.', 'goede-hosting' ) . '</p><ul class="goede-hosting-importer__list">';
+			foreach ( $package['forms'] as $form ) {
+				$plan = goede_hosting_importer_form_action( $form );
+				echo '<li><strong>' . esc_html( $form['title'] ) . '</strong> <code>' . esc_html( $form['slug'] ) . '</code> &middot; ' . esc_html( $labels[ $plan['action'] ] ) . '</li>';
+			}
+			echo '</ul>';
+		}
+	}
+
 	// Media.
 	echo '<h2>' . esc_html__( 'Media', 'goede-hosting' ) . '</h2>';
 	if ( ! $package['media'] ) {
@@ -1454,9 +1482,6 @@ function goede_hosting_importer_render_result() {
 	$result = get_transient( goede_hosting_importer_key( 'result' ) );
 	if ( ! is_array( $result ) ) {
 		echo '<p>' . esc_html__( 'Er is geen recent importresultaat.', 'goede-hosting' ) . '</p>';
-		if ( ! empty( $result['seo'] ) ) {
-			echo '<p>' . esc_html__( 'SEO-instellingen overgenomen.', 'goede-hosting' ) . '</p>';
-		}
 		echo '<p><a class="button" href="' . esc_url( goede_hosting_importer_url() ) . '">' . esc_html__( 'Nieuw pakket uploaden', 'goede-hosting' ) . '</a></p>';
 		return;
 	}
@@ -1510,6 +1535,18 @@ function goede_hosting_importer_render_result() {
 		echo '</ul>';
 	}
 
+	if ( ! empty( $result['forms'] ) ) {
+		$labels = goede_hosting_importer_form_labels( true );
+		echo '<h2>' . esc_html__( 'Formulieren', 'goede-hosting' ) . '</h2><ul class="goede-hosting-importer__list">';
+		foreach ( $result['forms'] as $item ) {
+			$edit = get_edit_post_link( (int) $item['id'] );
+			echo '<li><strong>' . esc_html( $item['title'] ) . '</strong> &middot; ' . esc_html( $labels[ $item['action'] ] ?? '' ) . ( $edit ? ' &middot; <a href="' . esc_url( $edit ) . '">' . esc_html__( 'bewerken', 'goede-hosting' ) . '</a>' : '' ) . '</li>';
+		}
+		echo '</ul>';
+	}
+	if ( ! empty( $result['seo'] ) ) {
+		echo '<p>' . esc_html__( 'SEO-instellingen overgenomen.', 'goede-hosting' ) . '</p>';
+	}
 	if ( ! empty( $result['front'] ) && get_post( $result['front'] ) ) {
 		/* translators: %s: page title */
 		echo '<p>' . esc_html( sprintf( __( 'Voorpagina ingesteld op "%s".', 'goede-hosting' ), get_the_title( $result['front'] ) ) ) . '</p>';
