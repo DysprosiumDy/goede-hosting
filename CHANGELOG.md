@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2 (2026-11-30)
+- **Sociale media en Openingstijden in Bedrijfsgegevens**: two new fields (`profiles`, `hours`), the same settings as Profielen and Openingstijden on the SEO page. Saving one in either place updates the other; an empty one shows the other's value, so what is already filled in on the SEO page shows up right away. Content packages may set `company.profiles` and `company.hours`; the importer now applies the SEO settings before the company details and keeps the lines of multi-line fields.
+- Company fields can be of type `textarea` with an optional `max` length (filter `goede_hosting_company_fields`); those are left out of the block bindings.
+
 ## 1.2.1 (2026-11-29)
 - **Content packages bring forms**: `"forms"` in `manifest.json` creates forms in Goede Hosting > Formulieren (fields, button text, confirmation; found by slug). A form changed by hand is left alone. Only structured fields, no HTML; recipient, notifications, webhook and external redirect never come from a package. The preview and the result list the forms.
 - Importer result: "SEO-instellingen overgenomen" is shown again (it was in the wrong branch).

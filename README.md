@@ -211,8 +211,12 @@ inhoudspakket*, *Automatische tekst* (a copied automatic description; *Verouderd
 
 ## Company details (`company`)
 All empty until filled in (or set by a content package). Fields: `email`, `phone`, `phone_e164`, `whatsapp`, `address1`,
-`address2`, `kvk` (+ `whatsapp_button`). More fields: filter `goede_hosting_company_fields`
-(`key => array( 'label', 'type' => text|email|tel|checkbox, 'help', 'codes' )`).
+`address2`, `kvk`, `profiles`, `hours` (+ `whatsapp_button`). More fields: filter `goede_hosting_company_fields`
+(`key => array( 'label', 'type' => text|email|tel|checkbox|textarea, 'help', 'codes', 'max' )`).
+`profiles` (Sociale media en profielen, one URL per line) and `hours` (Openingstijden, "ma-vr 09:00-17:00", one
+block per line) are the same settings as Profielen and Openingstijden in the SEO settings
+(`goede_hosting_company_shared()`): saving one in either place updates the other, and an empty one shows the
+other's value. A content package may set them in `company` or in `seo.schema` (`same_as`, `hours`).
 
 - PHP: `goede_hosting_company( 'email' )`, `goede_hosting_company_link( 'email' | 'phone' | 'whatsapp' )`.
 - Shortcodes: `[goedehosting_email]`, `[goedehosting_telefoon]`, `[goedehosting_whatsapp tekst="…"]`, `[goedehosting_kvk]`,

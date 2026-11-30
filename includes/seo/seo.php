@@ -120,6 +120,15 @@ function goede_hosting_seo_settings( $refresh = false ) {
 		foreach ( array( 'titles', 'noindex', 'verify', 'schema', 'redirects', 'indexnow' ) as $group ) {
 			$settings[ $group ] = array_replace( $defaults[ $group ], is_array( $saved[ $group ] ?? null ) ? $saved[ $group ] : array() ); // array_replace: keeps the key "404" (array_merge would renumber it).
 		}
+		// Profielen and Openingstijden are shared with Bedrijfsgegevens (module "company"): empty here, then those.
+		if ( function_exists( 'goede_hosting_company_shared' ) ) {
+			$company = get_option( 'goedehosting_company', array() );
+			foreach ( goede_hosting_company_shared() as $field => $seo_key ) {
+				if ( '' === $settings['schema'][ $seo_key ] && isset( $company[ $field ] ) && is_scalar( $company[ $field ] ) ) {
+					$settings['schema'][ $seo_key ] = (string) $company[ $field ];
+				}
+			}
+		}
 	}
 	return $settings;
 }

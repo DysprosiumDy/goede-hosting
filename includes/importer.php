@@ -767,10 +767,17 @@ function goede_hosting_importer_read_package( $dir ) {
 	// Company details: only known keys, scalar values.
 	$company = array();
 	if ( isset( $manifest['company'] ) && is_array( $manifest['company'] ) ) {
+		$multiline = function_exists( 'goede_hosting_company_fields' ) ? array_keys( wp_list_filter( goede_hosting_company_fields(), array( 'type' => 'textarea' ) ) ) : array();
 		foreach ( goede_hosting_importer_company_keys() as $key ) {
 			if ( isset( $manifest['company'][ $key ] ) && is_scalar( $manifest['company'][ $key ] ) ) {
-				$value           = (string) $manifest['company'][ $key ];
-				$company[ $key ] = 'email' === $key ? sanitize_email( $value ) : sanitize_text_field( $value );
+				$value = (string) $manifest['company'][ $key ];
+				if ( 'email' === $key ) {
+					$company[ $key ] = sanitize_email( $value );
+				} elseif ( in_array( $key, $multiline, true ) ) {
+					$company[ $key ] = sanitize_textarea_field( $value );
+				} else {
+					$company[ $key ] = sanitize_text_field( $value );
+				}
 			}
 		}
 	}
@@ -1241,6 +1248,12 @@ function goede_hosting_importer_run( $dir, $include_keys, $overwrite ) {
 		}
 	}
 
+	// SEO settings (module "seo"): only when the site has none yet, unless "overschrijven" was ticked. Before the company
+	// details: saving those creates the SEO settings (shared opening hours).
+	if ( ! empty( $package['seo'] ) && function_exists( 'goede_hosting_seo_apply_settings' ) ) {
+		$result['seo'] = goede_hosting_seo_apply_settings( $package['seo'], $overwrite );
+	}
+
 	// Company details: only empty fields, unless "overschrijven" was ticked.
 	if ( $package['company'] ) {
 		$current = get_option( 'goedehosting_company', array() );
@@ -1262,11 +1275,6 @@ function goede_hosting_importer_run( $dir, $include_keys, $overwrite ) {
 		if ( $new !== $current ) {
 			update_option( 'goedehosting_company', $new );
 		}
-	}
-
-	// SEO settings (module "seo"): only when the site has none yet, unless "overschrijven" was ticked.
-	if ( ! empty( $package['seo'] ) && function_exists( 'goede_hosting_seo_apply_settings' ) ) {
-		$result['seo'] = goede_hosting_seo_apply_settings( $package['seo'], $overwrite );
 	}
 
 	return $result;

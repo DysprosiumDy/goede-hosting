@@ -13,6 +13,10 @@
  * All values are empty until filled in (or set by a content package import).
  * Extra fields: filter goede_hosting_company_fields.
  *
+ * Profielen (profiles) and Openingstijden (hours) are shared with the SEO module
+ * (its schema same_as and hours): saving one on either screen updates the other,
+ * and an empty one shows the other's value. See goede_hosting_company_shared().
+ *
  * @package GoedeHosting
  */
 
@@ -20,7 +24,7 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Field definitions: key => label, input type, help text, shortcode hints.
- * Types: text, email, tel, checkbox.
+ * Types: text, email, tel, checkbox, textarea (optional 'max': length, default 1000).
  *
  * @return array<string, array{label:string, type:string, help:string, codes:string[]}>
  */
@@ -69,6 +73,19 @@ function goede_hosting_company_fields() {
 			'help'  => '',
 			'codes' => array( '[goedehosting_kvk]' ),
 		),
+		'profiles'   => array(
+			'label' => __( 'Sociale media en profielen', 'goede-hosting' ),
+			'type'  => 'textarea',
+			'help'  => __( 'Eén adres per regel: Facebook, Instagram, LinkedIn, YouTube, Google Bedrijfsprofiel … Dezelfde profielen als in de SEO-instellingen: pas je ze hier aan, dan veranderen ze daar ook (en andersom).', 'goede-hosting' ),
+			'codes' => array(),
+			'max'   => 3000,
+		),
+		'hours'      => array(
+			'label' => __( 'Openingstijden', 'goede-hosting' ),
+			'type'  => 'textarea',
+			'help'  => __( 'Eén regel per blok, bijvoorbeeld "ma-vr 09:00-17:00" of "di, do 13:00-21:00". Dezelfde openingstijden als in de SEO-instellingen: pas je ze hier aan, dan veranderen ze daar ook (en andersom).', 'goede-hosting' ),
+			'codes' => array(),
+		),
 	);
 	$fields  = apply_filters( 'goede_hosting_company_fields', $fields );
 	foreach ( $fields as $key => $field ) {
@@ -106,6 +123,11 @@ function goede_hosting_company( $key = null ) {
 	$values = array();
 	foreach ( goede_hosting_company_keys() as $field ) {
 		$values[ $field ] = isset( $stored[ $field ] ) && is_scalar( $stored[ $field ] ) ? (string) $stored[ $field ] : '';
+	}
+	foreach ( goede_hosting_company_shared() as $field => $seo_key ) {
+		if ( isset( $values[ $field ] ) && '' === $values[ $field ] ) {
+			$values[ $field ] = goede_hosting_company_seo_value( $seo_key );
+		}
 	}
 	if ( null === $key ) {
 		return $values;
@@ -170,7 +192,7 @@ function goede_hosting_company_binding_keys() {
 	);
 	// Extra fields from the filter are available under their own key.
 	foreach ( goede_hosting_company_fields() as $key => $field ) {
-		if ( ! isset( $out[ $key ] ) && 'checkbox' !== $field['type'] ) {
+		if ( ! isset( $out[ $key ] ) && ! in_array( $field['type'], array( 'checkbox', 'textarea' ), true ) ) {
 			$out[ $key ] = array(
 				'label' => $field['label'],
 				'value' => $c[ $key ],
@@ -209,6 +231,8 @@ function goede_hosting_company_sanitize( $in ) {
 			default:
 				if ( 'checkbox' === $field['type'] ) {
 					$out[ $key ] = '' !== $raw && '0' !== $raw ? '1' : '';
+				} elseif ( 'textarea' === $field['type'] ) {
+					$out[ $key ] = mb_substr( sanitize_textarea_field( $raw ), 0, isset( $field['max'] ) ? (int) $field['max'] : 1000 );
 				} elseif ( 'email' === $field['type'] ) {
 					$out[ $key ] = sanitize_email( $raw );
 				} else {
@@ -301,6 +325,17 @@ function goede_hosting_company_page() {
 			);
 			continue;
 		}
+		if ( 'textarea' === $f['type'] ) {
+			printf(
+				'<tr><th scope="row"><label for="gh-%1$s">%2$s</label></th><td><textarea class="regular-text code" rows="4" id="gh-%1$s" name="goedehosting_company[%1$s]">%3$s</textarea>%4$s%5$s</td></tr>',
+				esc_attr( $key ),
+				esc_html( $f['label'] ),
+				esc_textarea( $c[ $key ] ),
+				$help, // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+				$codes // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the helper.
+			);
+			continue;
+		}
 		printf(
 			'<tr><th scope="row"><label for="gh-%1$s">%2$s</label></th><td><input type="%3$s" class="regular-text" id="gh-%1$s" name="goedehosting_company[%1$s]" value="%4$s">%5$s%6$s</td></tr>',
 			esc_attr( $key ),
@@ -320,6 +355,85 @@ function goede_hosting_company_page() {
 		"document.addEventListener('copy',function(e){var s=window.getSelection();if(!s||!s.anchorNode)return;var n=s.anchorNode.nodeType===1?s.anchorNode:s.anchorNode.parentNode;if(!n.closest||!n.closest('.goede-hosting-sc'))return;e.clipboardData.setData('text/plain',s.toString());e.preventDefault();});"
 	);
 }
+
+// -----------------------------------------------------------------------------
+// Profielen and Openingstijden: shared with the SEO module (option goede_hosting_seo)
+// -----------------------------------------------------------------------------
+
+/**
+ * Company fields that are the same setting as one in the SEO settings (schema group).
+ *
+ * @return array<string, string> Company key => SEO schema key.
+ */
+function goede_hosting_company_shared() {
+	return array(
+		'profiles' => 'same_as',
+		'hours'    => 'hours',
+	);
+}
+
+/**
+ * A schema value as stored in the SEO settings, or '' when the SEO module is off.
+ * Reads the option itself, as the SEO settings fall back on the company option.
+ *
+ * @param string $seo_key Key in the schema group (same_as, hours).
+ * @return string
+ */
+function goede_hosting_company_seo_value( $seo_key ) {
+	if ( ! function_exists( 'goede_hosting_seo_settings' ) ) {
+		return '';
+	}
+	$seo = get_option( 'goede_hosting_seo', array() );
+	return isset( $seo['schema'][ $seo_key ] ) && is_scalar( $seo['schema'][ $seo_key ] ) ? (string) $seo['schema'][ $seo_key ] : '';
+}
+
+/**
+ * Company details saved: the shared fields go to the SEO settings too.
+ *
+ * @param mixed $old   Old value (the option name, from add_option_*).
+ * @param mixed $value New value.
+ */
+function goede_hosting_company_shared_to_seo( $old, $value ) {
+	if ( ! function_exists( 'goede_hosting_seo_update_settings' ) || ! is_array( $value ) ) {
+		return;
+	}
+	$changes = array();
+	foreach ( goede_hosting_company_shared() as $field => $seo_key ) {
+		if ( isset( $value[ $field ] ) && is_scalar( $value[ $field ] ) && goede_hosting_company_seo_value( $seo_key ) !== (string) $value[ $field ] ) {
+			$changes[ $seo_key ] = (string) $value[ $field ];
+		}
+	}
+	if ( $changes ) {
+		goede_hosting_seo_update_settings( array( 'schema' => $changes ) );
+	}
+}
+add_action( 'update_option_goedehosting_company', 'goede_hosting_company_shared_to_seo', 10, 2 );
+add_action( 'add_option_goedehosting_company', 'goede_hosting_company_shared_to_seo', 10, 2 );
+
+/**
+ * SEO settings saved: the shared fields go to the company details too.
+ *
+ * @param mixed $old   Old value (the option name, from add_option_*).
+ * @param mixed $value New value.
+ */
+function goede_hosting_company_shared_from_seo( $old, $value ) {
+	$stored  = get_option( 'goedehosting_company', array() );
+	$stored  = is_array( $stored ) ? $stored : array();
+	$changed = false;
+	foreach ( goede_hosting_company_shared() as $field => $seo_key ) {
+		$new    = is_array( $value ) && isset( $value['schema'][ $seo_key ] ) && is_scalar( $value['schema'][ $seo_key ] ) ? (string) $value['schema'][ $seo_key ] : '';
+		$before = isset( $stored[ $field ] ) && is_scalar( $stored[ $field ] ) ? (string) $stored[ $field ] : '';
+		if ( $before !== $new ) {
+			$stored[ $field ] = $new;
+			$changed          = true;
+		}
+	}
+	if ( $changed ) {
+		update_option( 'goedehosting_company', $stored );
+	}
+}
+add_action( 'update_option_goede_hosting_seo', 'goede_hosting_company_shared_from_seo', 10, 2 );
+add_action( 'add_option_goede_hosting_seo', 'goede_hosting_company_shared_from_seo', 10, 2 );
 
 // -----------------------------------------------------------------------------
 // Shortcodes
