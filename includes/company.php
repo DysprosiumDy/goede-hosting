@@ -213,9 +213,16 @@ function goede_hosting_company_binding_keys() {
  * @return array<string, string>
  */
 function goede_hosting_company_sanitize( $in ) {
-	$in  = is_array( $in ) ? $in : array();
-	$out = array();
+	$in     = is_array( $in ) ? $in : array();
+	$out    = array();
+	$stored = get_option( 'goedehosting_company', array() );
+	$stored = is_array( $stored ) ? $stored : array();
+	$shared = goede_hosting_company_shared();
 	foreach ( goede_hosting_company_fields() as $key => $field ) {
+		if ( isset( $shared[ $key ] ) && ! array_key_exists( $key, $in ) ) {
+			// Not sent (an older form or a partial update): not the same as emptied.
+			$in[ $key ] = isset( $stored[ $key ] ) ? $stored[ $key ] : '';
+		}
 		$raw = isset( $in[ $key ] ) && is_scalar( $in[ $key ] ) ? (string) $in[ $key ] : '';
 		switch ( $key ) {
 			case 'email':
@@ -388,7 +395,25 @@ function goede_hosting_company_seo_value( $seo_key ) {
 }
 
 /**
- * Company details saved: the shared fields go to the SEO settings too.
+ * A value from an option array, '' when missing.
+ *
+ * @param mixed    $option Option value.
+ * @param string[] $path   Keys.
+ * @return string
+ */
+function goede_hosting_company_shared_read( $option, $path ) {
+	foreach ( $path as $key ) {
+		if ( ! is_array( $option ) || ! isset( $option[ $key ] ) ) {
+			return '';
+		}
+		$option = $option[ $key ];
+	}
+	return is_scalar( $option ) ? (string) $option : '';
+}
+
+/**
+ * Company details saved: what changed in the shared fields goes to the SEO settings too.
+ * Only a real change counts: a field that was missing and is now empty was not cleared.
  *
  * @param mixed $old   Old value (the option name, from add_option_*).
  * @param mixed $value New value.
@@ -399,8 +424,12 @@ function goede_hosting_company_shared_to_seo( $old, $value ) {
 	}
 	$changes = array();
 	foreach ( goede_hosting_company_shared() as $field => $seo_key ) {
-		if ( isset( $value[ $field ] ) && is_scalar( $value[ $field ] ) && goede_hosting_company_seo_value( $seo_key ) !== (string) $value[ $field ] ) {
-			$changes[ $seo_key ] = (string) $value[ $field ];
+		if ( ! isset( $value[ $field ] ) || ! is_scalar( $value[ $field ] ) ) {
+			continue;
+		}
+		$new = (string) $value[ $field ];
+		if ( goede_hosting_company_shared_read( $old, array( $field ) ) !== $new && goede_hosting_company_seo_value( $seo_key ) !== $new ) {
+			$changes[ $seo_key ] = $new;
 		}
 	}
 	if ( $changes ) {
@@ -411,7 +440,7 @@ add_action( 'update_option_goedehosting_company', 'goede_hosting_company_shared_
 add_action( 'add_option_goedehosting_company', 'goede_hosting_company_shared_to_seo', 10, 2 );
 
 /**
- * SEO settings saved: the shared fields go to the company details too.
+ * SEO settings saved: what changed in the shared fields goes to the company details too.
  *
  * @param mixed $old   Old value (the option name, from add_option_*).
  * @param mixed $value New value.
@@ -421,9 +450,8 @@ function goede_hosting_company_shared_from_seo( $old, $value ) {
 	$stored  = is_array( $stored ) ? $stored : array();
 	$changed = false;
 	foreach ( goede_hosting_company_shared() as $field => $seo_key ) {
-		$new    = is_array( $value ) && isset( $value['schema'][ $seo_key ] ) && is_scalar( $value['schema'][ $seo_key ] ) ? (string) $value['schema'][ $seo_key ] : '';
-		$before = isset( $stored[ $field ] ) && is_scalar( $stored[ $field ] ) ? (string) $stored[ $field ] : '';
-		if ( $before !== $new ) {
+		$new = goede_hosting_company_shared_read( $value, array( 'schema', $seo_key ) );
+		if ( goede_hosting_company_shared_read( $old, array( 'schema', $seo_key ) ) !== $new && goede_hosting_company_shared_read( $stored, array( $field ) ) !== $new ) {
 			$stored[ $field ] = $new;
 			$changed          = true;
 		}
@@ -434,6 +462,37 @@ function goede_hosting_company_shared_from_seo( $old, $value ) {
 }
 add_action( 'update_option_goede_hosting_seo', 'goede_hosting_company_shared_from_seo', 10, 2 );
 add_action( 'add_option_goede_hosting_seo', 'goede_hosting_company_shared_from_seo', 10, 2 );
+
+/**
+ * Keeps both places filled: a shared field that is empty on one side gets the
+ * other side's value (sites from before 1.2.2, or a module that was switched off).
+ * After this, both hold the same value, so emptying one empties both.
+ */
+function goede_hosting_company_shared_fill() {
+	if ( ! function_exists( 'goede_hosting_seo_update_settings' ) ) {
+		return;
+	}
+	$company = get_option( 'goedehosting_company', array() );
+	$company = is_array( $company ) ? $company : array();
+	$to_co   = array();
+	$to_seo  = array();
+	foreach ( goede_hosting_company_shared() as $field => $seo_key ) {
+		$here  = goede_hosting_company_shared_read( $company, array( $field ) );
+		$there = goede_hosting_company_seo_value( $seo_key );
+		if ( '' === $here && '' !== $there ) {
+			$to_co[ $field ] = $there;
+		} elseif ( '' !== $here && '' === $there ) {
+			$to_seo[ $seo_key ] = $here;
+		}
+	}
+	if ( $to_co ) {
+		update_option( 'goedehosting_company', array_merge( $company, $to_co ) );
+	}
+	if ( $to_seo ) {
+		goede_hosting_seo_update_settings( array( 'schema' => $to_seo ) );
+	}
+}
+add_action( 'init', 'goede_hosting_company_shared_fill', 20 );
 
 // -----------------------------------------------------------------------------
 // Shortcodes

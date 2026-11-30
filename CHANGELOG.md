@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.3 (2026-11-30)
+- **Fix: Openingstijden and Profielen could be emptied** after updating to 1.2.2. Company details saved before 1.2.2 have no such fields; an import of a content package then stored them empty, and that emptied the SEO settings too. Now only a real change in one place is copied to the other: a field that was missing is not "emptied", and a form or update without the field keeps it. Each request fills an empty side from the other, so both always hold the same value.
+
 ## 1.2.2 (2026-11-30)
 - **Sociale media en Openingstijden in Bedrijfsgegevens**: two new fields (`profiles`, `hours`), the same settings as Profielen and Openingstijden on the SEO page. Saving one in either place updates the other; an empty one shows the other's value, so what is already filled in on the SEO page shows up right away. Content packages may set `company.profiles` and `company.hours`; the importer now applies the SEO settings before the company details and keeps the lines of multi-line fields.
 - Company fields can be of type `textarea` with an optional `max` length (filter `goede_hosting_company_fields`); those are left out of the block bindings.
