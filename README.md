@@ -24,7 +24,7 @@ another one brings it along when switched on, and is switched off with it. Data 
 | `company` | Company details, shortcodes, block bindings | Instellingen > Bedrijfsgegevens |
 | `contact-form` | Forms built in the editor, the theme's contact form, stored submissions, privacy tools, daily cleanup | Goede Hosting > Formulieren, Inzendingen (+ Instellingen) |
 | `seo` | Titles, descriptions, previews, robots, canonical, Open Graph / X, sitemap, robots.txt, llms.txt | Goede Hosting > SEO, editor panel SEO |
-| `importer` | Imports a content package (pages, media, company details); administrators only | Weergave > Goede Hosting Importeer Inhoud |
+| `importer` | Imports a content package (pages, media, company details) and exports the site's content as one; administrators only | Weergave > Goede Hosting Importeer Inhoud |
 | `whatsapp-button` | Floating WhatsApp button (needs `company`) | checkbox in Bedrijfsgegevens |
 
 Code has the last word: a theme or must-use plugin can switch modules off for good (the Modules page then shows them
@@ -352,6 +352,23 @@ only overwritten when ticked. Media are matched by content hash. Company details
 
 The importer module also resets page templates the active theme doesn't have (left behind by a previous theme), once
 per theme, so pages can be saved again.
+
+### Export (`includes/exporter.php`)
+**Inhoud exporteren** (same page, administrators only) downloads the site's current content as a content package
+(`<host>-inhoud-export-<date>.zip`): every published page (block markup, title, slug, parent, order, front page, SEO
+fields), the images those pages use (jpg, png, webp, svg, with alt text and title), the company details, the SEO
+settings (as the SEO export: without verification codes, IndexNow key and images) and the forms (fields, button,
+confirmation; never recipients, notifications, webhooks or submissions). Use it before content is changed outside
+WordPress, so the work starts from what is live, including edits made in WordPress.
+
+- In the markup, image URLs (full size) and IDs (`"id"`, `"…Id"` attributes, `wp-image-<id>`) become `{{media:…}}` /
+  `{{media-id:…}}`, so the export imports again, on this site or another. Images keep the file name they were imported
+  with (meta `_goedehosting_import_file`), so a page that was not edited exports exactly as it was imported.
+- Extra keys the importer ignores: `export` in the manifest (site, date, plugin version, theme, images left out and
+  why) and per page `export` (`id`, `modified`, `sha1` of the content, `status`: `as_imported`, `changed_by_hand` or
+  `never_imported`). Forms with conditions or steps get `export.other_blocks` (those are not part of the format).
+- The only write: exported images without `_goedehosting_import_hash` get it, so importing the export again matches
+  them instead of uploading them twice. Identical files are one image, as on import.
 
 ## WhatsApp button (`whatsapp-button`)
 Off until *Zwevende WhatsApp-knop tonen* is ticked in Bedrijfsgegevens and a WhatsApp number is set. Class

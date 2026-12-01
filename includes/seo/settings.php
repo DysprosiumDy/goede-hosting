@@ -235,18 +235,8 @@ function goede_hosting_seo_golive_box() {
 function goede_hosting_seo_export_settings() {
 	goede_hosting_seo_admin_guard( 'gh_seo_export_settings' );
 	// phpcs:disable WordPress.Security.NonceVerification -- checked in goede_hosting_seo_admin_guard().
-	// Only what this site set itself (the rest is the default on the other site too).
-	$settings = get_option( GOEDE_HOSTING_SEO_OPTION, array() );
-	$settings = is_array( $settings ) ? $settings : array();
-	unset( $settings['indexnow']['key'], $settings['image'], $settings['schema']['logo'], $settings['verify'], $settings['_v'] );
-	// Profielen and Openingstijden may be stored in Bedrijfsgegevens: take them from the settings as shown.
-	$shown = goede_hosting_seo_settings();
-	foreach ( array( 'same_as', 'hours' ) as $key ) {
-		if ( '' !== $shown['schema'][ $key ] ) {
-			$settings['schema'][ $key ] = $shown['schema'][ $key ];
-		}
-	}
-	$data = array(
+	$settings = goede_hosting_seo_settings_export_data();
+	$data     = array(
 		'plugin'   => 'goede-hosting-seo',
 		'version'  => GOEDE_HOSTING_VERSION,
 		'site'     => home_url( '/' ),

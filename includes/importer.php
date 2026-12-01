@@ -27,6 +27,7 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/importer-forms.php';
+require_once __DIR__ . '/exporter.php';
 
 
 /*
@@ -1072,6 +1073,7 @@ function goede_hosting_importer_sideload( $item ) {
 		return $id;
 	}
 	update_post_meta( $id, '_goedehosting_import_hash', $item['hash'] );
+	update_post_meta( $id, '_goedehosting_import_file', $item['file'] ); // The name in the package (the export uses it again).
 	if ( '' !== $item['alt'] ) {
 		update_post_meta( $id, '_wp_attachment_image_alt', $item['alt'] );
 	}
@@ -1142,6 +1144,9 @@ function goede_hosting_importer_run( $dir, $include_keys, $overwrite ) {
 		$id = goede_hosting_importer_find_media( $item['hash'] );
 		if ( $id ) {
 			++$result['media_old'];
+			if ( '' === (string) get_post_meta( $id, '_goedehosting_import_file', true ) ) {
+				update_post_meta( $id, '_goedehosting_import_file', $file );
+			}
 		} else {
 			$id = goede_hosting_importer_sideload( $item );
 			if ( is_wp_error( $id ) ) {
@@ -1332,6 +1337,7 @@ function goede_hosting_importer_render_upload() {
 	echo '<p class="description">' . esc_html( sprintf( __( 'Maximale grootte: %s.', 'goede-hosting' ), size_format( $max ) ) ) . '</p>';
 	submit_button( __( 'Uploaden en controleren', 'goede-hosting' ) );
 	echo '</form>';
+	goede_hosting_export_render();
 }
 
 /**

@@ -145,6 +145,32 @@ function goede_hosting_seo_settings_diff( $values, $defaults ) {
 }
 
 /**
+ * The settings as exported (settings file, content export): only what this site set
+ * itself, without what belongs to this site alone (verification codes, IndexNow key,
+ * images). Profielen and Openingstijden come from where they are stored.
+ *
+ * @return array
+ */
+function goede_hosting_seo_settings_export_data() {
+	$settings = get_option( GOEDE_HOSTING_SEO_OPTION, array() );
+	$settings = is_array( $settings ) ? $settings : array();
+	if ( isset( $settings['indexnow'] ) && is_array( $settings['indexnow'] ) ) {
+		unset( $settings['indexnow']['key'] );
+	}
+	if ( isset( $settings['schema'] ) && is_array( $settings['schema'] ) ) {
+		unset( $settings['schema']['logo'] );
+	}
+	unset( $settings['image'], $settings['verify'], $settings['_v'] );
+	$shown = goede_hosting_seo_settings();
+	foreach ( array( 'same_as', 'hours' ) as $key ) {
+		if ( '' !== (string) $shown['schema'][ $key ] ) {
+			$settings['schema'][ $key ] = $shown['schema'][ $key ];
+		}
+	}
+	return $settings;
+}
+
+/**
  * Whether a setting was set on this site (not the default).
  *
  * @param string|string[] $path Key or keys (e.g. array( 'titles', 'home' )).
