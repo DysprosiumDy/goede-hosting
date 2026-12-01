@@ -280,7 +280,7 @@ add_action( 'admin_post_goedehosting_export', 'goede_hosting_export_download' );
  */
 function goede_hosting_export_render() {
 	echo '<hr><h2>' . esc_html__( 'Inhoud exporteren', 'goede-hosting' ) . '</h2>';
-	echo '<p>' . esc_html__( 'Download de huidige inhoud van de site als inhoudspakket: alle gepubliceerde pagina\'s (ook wat in WordPress is aangepast), de afbeeldingen daarop, de bedrijfsgegevens, de SEO-instellingen en de formulieren. Doe dit voordat je de inhoud buiten WordPress laat aanpassen, zodat je vanaf de actuele versie werkt.', 'goede-hosting' ) . '</p>';
+	echo '<p>' . esc_html__( 'Download de huidige inhoud van de site als inhoudspakket: alle gepubliceerde pagina\'s, de afbeeldingen daarop, de bedrijfsgegevens, de SEO-instellingen en de formulieren.', 'goede-hosting' ) . '</p>';
 	echo '<p class="description">' . esc_html__( 'Zonder inzendingen, wachtwoorden, verificatiecodes en de ontvangers of webhooks van formulieren.', 'goede-hosting' ) . '</p>';
 	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 	wp_nonce_field( 'goedehosting_export' );

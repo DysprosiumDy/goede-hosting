@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.7 (2026-12-01)
+- Shorter explanation under "Inhoud exporteren" on the importer page.
+
 ## 1.2.6 (2026-12-01)
 - **Inhoud exporteren** (Weergave > Goede Hosting Importeer Inhoud, administrators only): downloads the site's current content as a content package: the published pages (with SEO fields), the images on them, the company details, the SEO settings (without codes and keys) and the forms (without recipients, notifications or webhooks). Image URLs and IDs become media tokens, so the export can be imported again; per page it says whether it was changed by hand since the last import. Tested round trip: export, import on a new site, export again gives the same package.
 - Imported images remember their file name in the package (`_goedehosting_import_file`), so the export uses the same names.
