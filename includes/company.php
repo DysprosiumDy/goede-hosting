@@ -83,7 +83,7 @@ function goede_hosting_company_fields() {
 		'hours'      => array(
 			'label' => __( 'Openingstijden', 'goede-hosting' ),
 			'type'  => 'textarea',
-			'help'  => __( 'Eén regel per blok, bijvoorbeeld "ma-vr 09:00-17:00" of "di, do 13:00-21:00". Dezelfde openingstijden als in de SEO-instellingen: pas je ze hier aan, dan veranderen ze daar ook (en andersom).', 'goede-hosting' ),
+			'help'  => __( 'Eén regel per blok, bijvoorbeeld "ma-vr 09:00-17:00", "di, do 13:00-21:00" of "wo gesloten". Dezelfde openingstijden als in de SEO-instellingen: pas je ze hier aan, dan veranderen ze daar ook (en andersom).', 'goede-hosting' ),
 			'codes' => array(),
 		),
 	);

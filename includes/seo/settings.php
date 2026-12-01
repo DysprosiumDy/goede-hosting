@@ -503,7 +503,7 @@ function goede_hosting_seo_section_schema( $s, $field ) {
 		esc_html__( 'Openingstijden', 'goede-hosting' ),
 		esc_attr( $field( array( 'schema', 'hours' ) ) ),
 		esc_textarea( $sc['hours'] ),
-		esc_html__( 'Eén regel per blok, bijvoorbeeld "ma-vr 09:00-17:00" of "di, do 13:00-21:00". Alleen voor bedrijven met een adres.', 'goede-hosting' )
+		esc_html__( 'Eén regel per blok, bijvoorbeeld "ma-vr 09:00-17:00", "di, do 13:00-21:00" of "wo gesloten". Alleen voor bedrijven met een adres.', 'goede-hosting' )
 	);
 	printf(
 		'<tr><th scope="row"><label for="gh-seo-special">%1$s</label></th><td><textarea class="regular-text code" rows="3" id="gh-seo-special" name="%2$s" placeholder="25-12 t/m 26-12 gesloten&#10;31-12 09:00-14:00">%3$s</textarea><p class="description">%4$s</p></td></tr>',

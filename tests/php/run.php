@@ -115,11 +115,17 @@ check( 'gsc: numbers rounded, CTR in percent', goede_hosting_gsc_numbers( array(
 
 // --- Schema helpers ----------------------------------------------------------------
 $invalid = array();
-$hours   = goede_hosting_seo_parse_hours( "ma-vr 09:00-17:00\nza 10.00-14.00\nzondag dicht", $invalid );
+$closed  = array();
+$hours   = goede_hosting_seo_parse_hours( "ma-vr 09:00-17:00\nza 10.00-14.00\nzondag dicht\nkerst", $invalid, $closed );
 check( 'hours: two rules', count( $hours ), 2 );
 check( 'hours: weekdays', $hours[0]['dayOfWeek'], array( 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday' ) );
 check( 'hours: dot as time separator', $hours[1]['opens'], '10:00' );
-check( 'hours: unreadable line reported', $invalid, array( 'zondag dicht' ) );
+check( 'hours: unreadable line reported', $invalid, array( 'kerst' ) );
+check( 'hours: closed day', $closed, array( 'Sunday' ) );
+$hours = goede_hosting_seo_parse_hours( "Ma 10:00-17:00\nDi 10:00-17:00\nWo Gesloten\nDo 10:00-17:00\nVr 10:00-14:30\nza-zo: closed\nfeestdag gesloten", $invalid, $closed );
+check( 'hours: one line per day, capitals', array( count( $hours ), $hours[3]['dayOfWeek'], $hours[3]['closes'] ), array( 4, array( 'Friday' ), '14:30' ) );
+check( 'hours: closed days in week order, ranges', $closed, array( 'Wednesday', 'Saturday', 'Sunday' ) );
+check( 'hours: unknown day before gesloten reported', $invalid, array( 'feestdag gesloten' ) );
 $special = goede_hosting_seo_parse_special_hours( "25-12 gesloten\nOudjaarsdag: 31-12 09:00-14:00\n27-12 t/m 02-01 dicht\n01-03-2026 gesloten\n11-11 gesloten\n30-02 gesloten\nkerst", $invalid, '2026-11-29' );
 check( 'special hours: past dated line dropped, four kept', count( $special ), 4 );
 check( 'special hours: closed all day', array( $special[0]['opens'], $special[0]['closes'], $special[0]['validFrom'], $special[0]['validThrough'] ), array( '00:00', '00:00', '2026-12-25', '2026-12-25' ) );
