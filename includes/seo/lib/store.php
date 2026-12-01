@@ -19,6 +19,14 @@ defined( 'ABSPATH' ) || exit;
 function goede_hosting_seo_sanitize( $input ) {
 	$input    = is_array( $input ) ? $input : array();
 	$defaults = goede_hosting_seo_defaults();
+	// Fields stored in Bedrijfsgegevens: only those this input really sends are saved there.
+	$shared = function_exists( 'goede_hosting_company_shared' ) ? array_values( goede_hosting_company_shared() ) : array();
+	$sent   = array();
+	foreach ( $shared as $key ) {
+		if ( isset( $input['schema'] ) && is_array( $input['schema'] ) && array_key_exists( $key, $input['schema'] ) ) {
+			$sent[] = $key;
+		}
+	}
 	if ( ! empty( $input['_form'] ) ) {
 		// The form: groups of sub-modules that were not on the page keep their values.
 		$shown   = array_map( 'strval', (array) ( $input['_shown'] ?? array() ) );
@@ -97,6 +105,12 @@ function goede_hosting_seo_sanitize( $input ) {
 		}
 		$out['verify'][ $key ] = mb_substr( preg_replace( '/[^A-Za-z0-9_\-=]/', '', $value ), 0, 100 );
 	}
+	if ( $shared ) {
+		goede_hosting_company_shared_store( array_intersect_key( $out['schema'], array_flip( $sent ) ) );
+		foreach ( $shared as $key ) {
+			$out['schema'][ $key ] = $defaults['schema'][ $key ]; // Not stored here.
+		}
+	}
 	// Only what differs from the defaults is stored: the rest stays automatic and
 	// follows better defaults (or a preset) later.
 	return array( '_v' => 2 ) + goede_hosting_seo_settings_diff( $out, $defaults );
@@ -137,8 +151,12 @@ function goede_hosting_seo_settings_diff( $values, $defaults ) {
  * @return bool
  */
 function goede_hosting_seo_setting_is_own( $path ) {
+	$path = (array) $path;
+	if ( 2 === count( $path ) && 'schema' === $path[0] && function_exists( 'goede_hosting_company_shared' ) && in_array( $path[1], goede_hosting_company_shared(), true ) ) {
+		return '' !== (string) goede_hosting_seo_settings()['schema'][ $path[1] ]; // Stored in Bedrijfsgegevens.
+	}
 	$value = get_option( GOEDE_HOSTING_SEO_OPTION, array() );
-	foreach ( (array) $path as $key ) {
+	foreach ( $path as $key ) {
 		if ( ! is_array( $value ) || ! array_key_exists( $key, $value ) ) {
 			return false;
 		}
@@ -189,7 +207,20 @@ function goede_hosting_seo_apply_settings( $data, $overwrite = true ) {
 	if ( ! is_array( $data ) || ( ! $overwrite && false !== get_option( GOEDE_HOSTING_SEO_OPTION, false ) ) ) {
 		return false;
 	}
+	foreach ( array( 'titles', 'noindex', 'exclude', 'verify', 'schema', 'redirects', 'indexnow' ) as $group ) {
+		if ( isset( $data[ $group ] ) && ! is_array( $data[ $group ] ) ) {
+			unset( $data[ $group ] ); // A wrong type (hand-edited file): the default.
+		}
+	}
 	$current = goede_hosting_seo_settings();
+	// Without "overschrijven": Profielen and Openingstijden already filled in (Bedrijfsgegevens) stay.
+	if ( ! $overwrite && isset( $data['schema'] ) && function_exists( 'goede_hosting_company_shared' ) ) {
+		foreach ( goede_hosting_company_shared() as $seo_key ) {
+			if ( '' !== (string) $current['schema'][ $seo_key ] ) {
+				unset( $data['schema'][ $seo_key ] );
+			}
+		}
+	}
 	// Images are attachments of the other site: keep this site's own.
 	$data['image'] = $current['image'];
 	if ( isset( $data['schema'] ) && is_array( $data['schema'] ) ) {

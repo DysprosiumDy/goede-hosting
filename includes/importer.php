@@ -68,7 +68,8 @@ function goede_hosting_importer_url( $args = array() ) {
  * @return bool
  */
 function goede_hosting_importer_allowed() {
-	return current_user_can( 'edit_theme_options' ) && current_user_can( 'upload_files' );
+	// It sets the front page, the company details and the SEO settings: administrators only.
+	return current_user_can( 'manage_options' ) && current_user_can( 'edit_theme_options' ) && current_user_can( 'upload_files' );
 }
 
 /**
@@ -767,17 +768,11 @@ function goede_hosting_importer_read_package( $dir ) {
 	// Company details: only known keys, scalar values.
 	$company = array();
 	if ( isset( $manifest['company'] ) && is_array( $manifest['company'] ) ) {
-		$multiline = function_exists( 'goede_hosting_company_fields' ) ? array_keys( wp_list_filter( goede_hosting_company_fields(), array( 'type' => 'textarea' ) ) ) : array();
-		foreach ( goede_hosting_importer_company_keys() as $key ) {
+		$fields = function_exists( 'goede_hosting_company_fields' ) ? goede_hosting_company_fields() : array();
+		foreach ( $fields as $key => $field ) {
 			if ( isset( $manifest['company'][ $key ] ) && is_scalar( $manifest['company'][ $key ] ) ) {
-				$value = (string) $manifest['company'][ $key ];
-				if ( 'email' === $key ) {
-					$company[ $key ] = sanitize_email( $value );
-				} elseif ( in_array( $key, $multiline, true ) ) {
-					$company[ $key ] = sanitize_textarea_field( $value );
-				} else {
-					$company[ $key ] = sanitize_text_field( $value );
-				}
+				// The same cleaning as the settings screen, so "changed" means changed.
+				$company[ $key ] = goede_hosting_company_sanitize_field( $key, (string) $manifest['company'][ $key ], $field );
 			}
 		}
 	}

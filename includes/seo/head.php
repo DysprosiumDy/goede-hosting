@@ -177,14 +177,17 @@ function goede_hosting_seo_post_context( $context, $post, $kind ) {
 	}
 	$s     = goede_hosting_seo_settings();
 	$title = wp_specialchars_decode( get_the_title( $post ), ENT_QUOTES );
+	$own   = (string) get_post_meta( $post->ID, '_gh_seo_title', true );
+	$desc  = (string) get_post_meta( $post->ID, '_gh_seo_desc', true );
+	$og    = (string) get_post_meta( $post->ID, '_gh_seo_og_title', true );
+	// The automatic description only when something uses it (no own description, or {samenvatting}).
+	$uses = '' === $desc || str_contains( $own . $desc . $og . ( '' === $own ? $s['titles']['single'] : '' ), '{samenvatting}' );
 	// A password-protected page shows nothing of its content before the password.
-	$auto    = post_password_required( $post ) ? '' : goede_hosting_seo_post_auto( $post );
+	$auto    = ! $uses || post_password_required( $post ) ? '' : goede_hosting_seo_post_auto( $post );
 	$values  = array(
 		'titel'        => $title,
 		'samenvatting' => $auto,
 	);
-	$own     = (string) get_post_meta( $post->ID, '_gh_seo_title', true );
-	$desc    = (string) get_post_meta( $post->ID, '_gh_seo_desc', true );
 	$context = array_merge(
 		$context,
 		array(
@@ -194,7 +197,7 @@ function goede_hosting_seo_post_context( $context, $post, $kind ) {
 			'noindex'     => (bool) get_post_meta( $post->ID, '_gh_seo_noindex', true ) || in_array( 'post_type:' . $post->post_type, (array) $s['exclude'], true ),
 			'nofollow'    => (bool) get_post_meta( $post->ID, '_gh_seo_nofollow', true ),
 			'canonical'   => (string) get_permalink( $post ),
-			'og_title'    => goede_hosting_seo_fill( (string) get_post_meta( $post->ID, '_gh_seo_og_title', true ), $values ),
+			'og_title'    => goede_hosting_seo_fill( $og, $values ),
 			'og_desc'     => (string) get_post_meta( $post->ID, '_gh_seo_og_desc', true ),
 			'type'        => 'home' === $kind || 'page' === $post->post_type ? 'website' : 'article',
 		)

@@ -375,11 +375,33 @@ function goede_hosting_seo_post_auto( $post ) {
 	if ( get_post_meta( $post->ID, '_gh_seo_auto_v', true ) === $stamp ) {
 		return (string) get_post_meta( $post->ID, '_gh_seo_auto', true );
 	}
+	// Out of date on a visitor's request: the stored text now, a fresh one from cron
+	// (working it out renders the whole page a second time and writes to the database).
+	$visitor = ! is_admin() && ! wp_doing_cron() && ! ( defined( 'REST_REQUEST' ) && REST_REQUEST );
+	if ( $visitor && metadata_exists( 'post', $post->ID, '_gh_seo_auto' ) ) {
+		if ( ! wp_next_scheduled( 'goede_hosting_seo_refresh_auto', array( $post->ID ) ) ) {
+			wp_schedule_single_event( time(), 'goede_hosting_seo_refresh_auto', array( $post->ID ) );
+		}
+		return (string) get_post_meta( $post->ID, '_gh_seo_auto', true );
+	}
 	$text = goede_hosting_seo_auto_description( $post );
 	update_post_meta( $post->ID, '_gh_seo_auto', $text );
 	update_post_meta( $post->ID, '_gh_seo_auto_v', $stamp );
 	return $text;
 }
+
+/**
+ * Cron: works out the automatic description of one post again.
+ *
+ * @param int $post_id Post ID.
+ */
+function goede_hosting_seo_refresh_auto( $post_id ) {
+	$post = get_post( (int) $post_id );
+	if ( $post ) {
+		goede_hosting_seo_post_auto( $post );
+	}
+}
+add_action( 'goede_hosting_seo_refresh_auto', 'goede_hosting_seo_refresh_auto' );
 
 // -----------------------------------------------------------------------------
 // Term fields

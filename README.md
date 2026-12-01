@@ -24,7 +24,7 @@ another one brings it along when switched on, and is switched off with it. Data 
 | `company` | Company details, shortcodes, block bindings | Instellingen > Bedrijfsgegevens |
 | `contact-form` | Forms built in the editor, the theme's contact form, stored submissions, privacy tools, daily cleanup | Goede Hosting > Formulieren, Inzendingen (+ Instellingen) |
 | `seo` | Titles, descriptions, previews, robots, canonical, Open Graph / X, sitemap, robots.txt, llms.txt | Goede Hosting > SEO, editor panel SEO |
-| `importer` | Imports a content package (pages, media, company details) | Weergave > Goede Hosting Importeer Inhoud |
+| `importer` | Imports a content package (pages, media, company details); administrators only | Weergave > Goede Hosting Importeer Inhoud |
 | `whatsapp-button` | Floating WhatsApp button (needs `company`) | checkbox in Bedrijfsgegevens |
 
 Code has the last word: a theme or must-use plugin can switch modules off for good (the Modules page then shows them
@@ -214,9 +214,14 @@ All empty until filled in (or set by a content package). Fields: `email`, `phone
 `address2`, `kvk`, `profiles`, `hours` (+ `whatsapp_button`). More fields: filter `goede_hosting_company_fields`
 (`key => array( 'label', 'type' => text|email|tel|checkbox|textarea, 'help', 'codes', 'max' )`).
 `profiles` (Sociale media en profielen, one URL per line) and `hours` (Openingstijden, "ma-vr 09:00-17:00", one
-block per line) are the same settings as Profielen and Openingstijden in the SEO settings
-(`goede_hosting_company_shared()`): saving one in either place updates the other, and an empty one shows the
-other's value. A content package may set them in `company` or in `seo.schema` (`same_as`, `hours`).
+block per line, a closed day as "wo gesloten") are stored here only. The SEO settings show them as Profielen and
+Openingstijden (`schema.same_as`, `schema.hours`) and save those form fields here (`goede_hosting_company_shared()`);
+values the SEO option still held from before 1.2.5 move here on the first request (a filled-in value here wins).
+With the company module off, the SEO module stores them itself. A content package may set them in `company` or in
+`seo.schema`; without "overschrijven" a filled-in value stays.
+Their parsers are always loaded (`includes/parsers.php`), whichever modules are on:
+`goede_hosting_seo_parse_hours( $text, &$invalid, &$closed )` (OpeningHoursSpecification nodes; `$closed` gets the
+days marked closed) and `goede_hosting_seo_same_as( $text, &$invalid )` (the URLs).
 
 - PHP: `goede_hosting_company( 'email' )`, `goede_hosting_company_link( 'email' | 'phone' | 'whatsapp' )`.
 - Shortcodes: `[goedehosting_email]`, `[goedehosting_telefoon]`, `[goedehosting_whatsapp tekst="…"]`, `[goedehosting_kvk]`,

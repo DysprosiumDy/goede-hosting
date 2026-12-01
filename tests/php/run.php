@@ -19,6 +19,8 @@ require $seo . 'lib/paths.php';
 require $seo . 'lib/store.php';
 require $seo . 'meta.php';
 require $seo . 'schema/schema.php';
+require dirname( __DIR__, 2 ) . '/includes/parsers.php';
+require dirname( __DIR__, 2 ) . '/includes/company.php';
 require $seo . 'import.php';
 require $seo . 'redirects/admin.php';
 require dirname( __DIR__, 2 ) . '/includes/contact-form/client-ip.php';
@@ -171,6 +173,38 @@ check( 'import: RedirectMatch is a pattern', $rows[2]['regex'], true );
 check( 'import: gone is 410', $rows[3]['code'], 410 );
 check( 'import: simple RewriteRule becomes an address', array( $rows[4]['source'], $rows[4]['regex'] ), array( '/rw-oud', false ) );
 check( 'import: nginx location', $rows[6]['source'], '/ng2' );
+
+// --- Profile links and company details -------------------------------------------
+$invalid = array();
+check( 'same_as: urls kept, others reported', array( goede_hosting_seo_same_as( "https://www.facebook.com/x\n\nfacebook.com/y\nhttps://www.facebook.com/x", $invalid ), $invalid ), array( array( 'https://www.facebook.com/x' ), array( 'facebook.com/y' ) ) );
+check( 'company field: phone_e164', goede_hosting_company_sanitize_field( 'phone_e164', '+31 (0)6 1234 5678', array() ), '+31612345678' );
+check( 'company field: whatsapp digits', goede_hosting_company_sanitize_field( 'whatsapp', '+31 6-12', array() ), '31612' );
+check( 'company field: textarea keeps lines, max', goede_hosting_company_sanitize_field( 'hours', "ma 9:00-12:00\nwo gesloten", array( 'type' => 'textarea', 'max' => 15 ) ), "ma 9:00-12:00\nw" );
+check( 'company field: checkbox', array( goede_hosting_company_sanitize_field( 'x', '0', array( 'type' => 'checkbox' ) ), goede_hosting_company_sanitize_field( 'x', 'on', array( 'type' => 'checkbox' ) ) ), array( '', '1' ) );
+check( 'shared_read: nested, missing, non-scalar', array( goede_hosting_company_shared_read( array( 'schema' => array( 'hours' => 'x' ) ), array( 'schema', 'hours' ) ), goede_hosting_company_shared_read( 'goede_hosting_seo', array( 'schema', 'hours' ) ), goede_hosting_company_shared_read( array( 'hours' => array( 1 ) ), array( 'hours' ) ) ), array( 'x', '', '' ) );
+
+// --- Profielen and Openingstijden: stored in Bedrijfsgegevens ----------------------
+$GLOBALS['gh_test_options'] = array(
+	'goedehosting_company' => array( 'email' => 'a@b.nl' ),
+	'goede_hosting_seo'    => array( '_v' => 2, 'home_desc' => 'Eigen', 'schema' => array( 'name' => 'X', 'hours' => "ma 10:00-17:00\nwo gesloten", 'same_as' => '' ) ),
+);
+goede_hosting_company_shared_adopt();
+check( 'adopt: SEO hours move to Bedrijfsgegevens', $GLOBALS['gh_test_options']['goedehosting_company'], array( 'email' => 'a@b.nl', 'hours' => "ma 10:00-17:00\nwo gesloten" ) );
+check( 'adopt: SEO option keeps the rest, without the shared keys', $GLOBALS['gh_test_options']['goede_hosting_seo'], array( '_v' => 2, 'home_desc' => 'Eigen', 'schema' => array( 'name' => 'X' ) ) );
+$before = $GLOBALS['gh_test_options'];
+goede_hosting_company_shared_adopt();
+check( 'adopt: nothing left to move the second time', $GLOBALS['gh_test_options'], $before );
+$GLOBALS['gh_test_options']['goede_hosting_seo']['schema']['hours'] = 'vr 09:00-12:00';
+goede_hosting_company_shared_adopt();
+check( 'adopt: a filled-in company value wins', array( $GLOBALS['gh_test_options']['goedehosting_company']['hours'], isset( $GLOBALS['gh_test_options']['goede_hosting_seo']['schema']['hours'] ) ), array( "ma 10:00-17:00\nwo gesloten", false ) );
+check( 'overlay: SEO settings show the company values', goede_hosting_company_shared_overlay( array( 'schema' => array( 'name' => 'X', 'hours' => 'oud', 'same_as' => 'oud' ) ) ), array( 'schema' => array( 'name' => 'X', 'hours' => "ma 10:00-17:00\nwo gesloten", 'same_as' => '' ) ) );
+goede_hosting_company_shared_store( array( 'same_as' => 'https://www.facebook.com/x' ) );
+check( 'store: only the keys sent change', $GLOBALS['gh_test_options']['goedehosting_company'], array( 'email' => 'a@b.nl', 'hours' => "ma 10:00-17:00\nwo gesloten", 'profiles' => 'https://www.facebook.com/x' ) );
+goede_hosting_company_shared_store( array( 'hours' => '' ) );
+check( 'store: emptied is emptied', $GLOBALS['gh_test_options']['goedehosting_company']['hours'], '' );
+$GLOBALS['gh_test_options']['goede_hosting_seo'] = 'kapot';
+goede_hosting_company_shared_adopt();
+check( 'adopt: a broken SEO option is left alone', $GLOBALS['gh_test_options']['goede_hosting_seo'], 'kapot' );
 
 echo "\n$passed passed, $failed failed\n";
 exit( $failed ? 1 : 0 );

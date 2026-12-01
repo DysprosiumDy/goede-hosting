@@ -152,8 +152,16 @@ function goede_hosting_release_message( $version, $sha256 ) {
 function goede_hosting_verify_package( $reply, $package, $upgrader, $hook_extra = array() ) {
 	unset( $upgrader );
 	$ours = isset( $hook_extra['plugin'] ) && plugin_basename( GOEDE_HOSTING_DIR . 'goede-hosting.php' ) === $hook_extra['plugin'];
-	if ( false !== $reply || ( ! $ours && ! str_starts_with( (string) $package, 'https://github.com/' . GOEDE_HOSTING_REPO . '/' ) ) ) {
+	if ( ! $ours && ! str_starts_with( (string) $package, 'https://github.com/' . GOEDE_HOSTING_REPO . '/' ) ) {
 		return $reply;
+	}
+	if ( is_wp_error( $reply ) ) {
+		return $reply;
+	}
+	// Another plugin (a cache, a "safe update" tool) may already have downloaded it: check that file.
+	$given = is_string( $reply ) && '' !== $reply && is_file( $reply ) ? $reply : '';
+	if ( false !== $reply && '' === $given ) {
+		return new WP_Error( 'goede_hosting_package', __( 'Update van Goede Hosting niet geïnstalleerd: een andere plugin gaf geen controleerbaar bestand terug.', 'goede-hosting' ) );
 	}
 	$fail    = function ( $why ) {
 		return new WP_Error( 'goede_hosting_package', __( 'Update van Goede Hosting niet geïnstalleerd: ', 'goede-hosting' ) . $why );
@@ -179,7 +187,7 @@ function goede_hosting_verify_package( $reply, $package, $upgrader, $hook_extra 
 	if ( ! function_exists( 'download_url' ) ) {
 		require_once ABSPATH . 'wp-admin/includes/file.php';
 	}
-	$file = download_url( $package, 300 );
+	$file = '' !== $given ? $given : download_url( $package, 300 );
 	if ( is_wp_error( $file ) ) {
 		return $file;
 	}

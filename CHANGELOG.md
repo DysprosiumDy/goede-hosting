@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.5 (2026-12-01)
+- **Importer: administrators only** (`manage_options`). It sets the front page, the company details and the SEO settings, which need that right everywhere else.
+- **Updater**: when another plugin already downloaded the update (a cache or "safe update" plugin), that file is checked against the signature too, instead of being installed unchecked.
+- **Release zip**: only files that git tracks (`bin/build-zip.py`), so a stray local file is never shipped and signed; it refuses to build while the plugin has uncommitted changes (a new file would be missing).
+- **Removed the front-end `core.css` / `core.js`** (scroll-reveal helpers `.gh-reveal`): no theme used them, and they loaded on every page.
+- **SEO**: the automatic description is only worked out when something uses it (no own description, or `{samenvatting}`). On a visitor's request an outdated one is served as stored and refreshed by cron, so the page is no longer rendered a second time with database writes during that request.
+- The parsers for opening hours and profile links (`goede_hosting_seo_parse_hours()`, `goede_hosting_seo_same_as()`) are always loaded (`includes/parsers.php`), also when the SEO schema module is off.
+- Content packages: company details are cleaned exactly like on the settings screen (one function, `goede_hosting_company_sanitize_field()`).
+- **Openingstijden and Profielen are stored in one place: Bedrijfsgegevens.** The SEO settings show them and save their form fields there, instead of keeping a copy that was synced both ways (the sync hooks, the fill check and the read fallbacks are gone). Values the SEO settings still hold move to Bedrijfsgegevens on the first request (a filled-in value there wins). With the company module off, the SEO module stores them itself, as before. The SEO settings export still includes them; an import without "overschrijven" keeps values that are filled in.
+- SEO settings from a file or package with a wrong type in a group (for example `"indexnow": "x"`) no longer cause a fatal error; that group gets its default.
+
 ## 1.2.4 (2026-12-01)
 - **Closed days in the opening hours**: a line like "wo gesloten" (also "dicht", "closed", "za-zo gesloten") is no longer reported as unreadable. It adds nothing to the structured data (days without hours count as closed); `goede_hosting_seo_parse_hours()` returns those days in a third parameter, so a theme can show them.
 

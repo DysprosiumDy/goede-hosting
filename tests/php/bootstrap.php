@@ -66,6 +66,18 @@ function sanitize_text_field( $text ) {
 function sanitize_textarea_field( $text ) {
 	return trim( wp_strip_all_tags( (string) $text ) );
 }
+// Options in memory (no hooks), in the same array as the other test values.
+function get_option( $name, $fallback = false ) {
+	return array_key_exists( $name, $GLOBALS['gh_test_options'] ) ? $GLOBALS['gh_test_options'][ $name ] : $fallback;
+}
+function update_option( $name, $value ) {
+	$GLOBALS['gh_test_options'][ $name ] = $value;
+	return true;
+}
+function sanitize_email( $email ) {
+	return filter_var( trim( (string) $email ), FILTER_VALIDATE_EMAIL ) ? trim( (string) $email ) : '';
+}
+function add_options_page() {}
 function sanitize_key( $key ) {
 	return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
 }

@@ -289,31 +289,6 @@ function goede_hosting_seo_check_links_on_save( $post_id, $post ) {
 add_action( 'save_post', 'goede_hosting_seo_check_links_on_save', 30, 2 );
 
 /**
- * Profile links (one per line), only real https/http URLs.
- *
- * @param string $text    Lines.
- * @param array  $invalid Gets the lines that are not a URL.
- * @return string[]
- */
-function goede_hosting_seo_same_as( $text, &$invalid = array() ) {
-	$out     = array();
-	$invalid = array();
-	foreach ( preg_split( '/\R/', (string) $text ) as $line ) {
-		$line = trim( $line );
-		if ( '' === $line ) {
-			continue;
-		}
-		$url = preg_match( '#^https?://\S+$#i', $line ) ? esc_url_raw( $line, array( 'https', 'http' ) ) : '';
-		if ( '' === $url || ! wp_http_validate_url( $url ) ) {
-			$invalid[] = $line;
-			continue;
-		}
-		$out[] = $url;
-	}
-	return array_values( array_unique( $out ) );
-}
-
-/**
  * Profile links: typed in the settings, else the social links in the header and footer.
  *
  * @return string[]

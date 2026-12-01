@@ -239,6 +239,13 @@ function goede_hosting_seo_export_settings() {
 	$settings = get_option( GOEDE_HOSTING_SEO_OPTION, array() );
 	$settings = is_array( $settings ) ? $settings : array();
 	unset( $settings['indexnow']['key'], $settings['image'], $settings['schema']['logo'], $settings['verify'], $settings['_v'] );
+	// Profielen and Openingstijden may be stored in Bedrijfsgegevens: take them from the settings as shown.
+	$shown = goede_hosting_seo_settings();
+	foreach ( array( 'same_as', 'hours' ) as $key ) {
+		if ( '' !== $shown['schema'][ $key ] ) {
+			$settings['schema'][ $key ] = $shown['schema'][ $key ];
+		}
+	}
 	$data = array(
 		'plugin'   => 'goede-hosting-seo',
 		'version'  => GOEDE_HOSTING_VERSION,

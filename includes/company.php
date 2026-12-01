@@ -13,9 +13,9 @@
  * All values are empty until filled in (or set by a content package import).
  * Extra fields: filter goede_hosting_company_fields.
  *
- * Profielen (profiles) and Openingstijden (hours) are shared with the SEO module
- * (its schema same_as and hours): saving one on either screen updates the other,
- * and an empty one shows the other's value. See goede_hosting_company_shared().
+ * Profielen (profiles) and Openingstijden (hours) are stored here only. The SEO
+ * module shows them as its schema same_as / hours and saves its form fields for
+ * them here. See goede_hosting_company_shared().
  *
  * @package GoedeHosting
  */
@@ -26,7 +26,7 @@ defined( 'ABSPATH' ) || exit;
  * Field definitions: key => label, input type, help text, shortcode hints.
  * Types: text, email, tel, checkbox, textarea (optional 'max': length, default 1000).
  *
- * @return array<string, array{label:string, type:string, help:string, codes:string[]}>
+ * @return array<string, array{label:string, type:string, help:string, codes:string[], max?:int}>
  */
 function goede_hosting_company_fields() {
 	$no_link = __( 'zonder link', 'goede-hosting' );
@@ -124,11 +124,6 @@ function goede_hosting_company( $key = null ) {
 	foreach ( goede_hosting_company_keys() as $field ) {
 		$values[ $field ] = isset( $stored[ $field ] ) && is_scalar( $stored[ $field ] ) ? (string) $stored[ $field ] : '';
 	}
-	foreach ( goede_hosting_company_shared() as $field => $seo_key ) {
-		if ( isset( $values[ $field ] ) && '' === $values[ $field ] ) {
-			$values[ $field ] = goede_hosting_company_seo_value( $seo_key );
-		}
-	}
 	if ( null === $key ) {
 		return $values;
 	}
@@ -223,31 +218,38 @@ function goede_hosting_company_sanitize( $in ) {
 			// Not sent (an older form or a partial update): not the same as emptied.
 			$in[ $key ] = isset( $stored[ $key ] ) ? $stored[ $key ] : '';
 		}
-		$raw = isset( $in[ $key ] ) && is_scalar( $in[ $key ] ) ? (string) $in[ $key ] : '';
-		switch ( $key ) {
-			case 'email':
-				$out[ $key ] = sanitize_email( $raw );
-				break;
-			case 'phone_e164':
-				$e164        = ltrim( (string) preg_replace( '/[^\d+]/', '', str_replace( '(0)', '', $raw ) ), '+' );
-				$out[ $key ] = '' !== $e164 ? '+' . $e164 : '';
-				break;
-			case 'whatsapp':
-				$out[ $key ] = (string) preg_replace( '/\D/', '', $raw );
-				break;
-			default:
-				if ( 'checkbox' === $field['type'] ) {
-					$out[ $key ] = '' !== $raw && '0' !== $raw ? '1' : '';
-				} elseif ( 'textarea' === $field['type'] ) {
-					$out[ $key ] = mb_substr( sanitize_textarea_field( $raw ), 0, isset( $field['max'] ) ? (int) $field['max'] : 1000 );
-				} elseif ( 'email' === $field['type'] ) {
-					$out[ $key ] = sanitize_email( $raw );
-				} else {
-					$out[ $key ] = sanitize_text_field( $raw );
-				}
-		}
+		$raw         = isset( $in[ $key ] ) && is_scalar( $in[ $key ] ) ? (string) $in[ $key ] : '';
+		$out[ $key ] = goede_hosting_company_sanitize_field( $key, $raw, $field );
 	}
 	return $out;
+}
+
+/**
+ * Sanitises one company detail (settings screen and content packages).
+ *
+ * @param string $key   Field key.
+ * @param string $raw   Raw value.
+ * @param array  $field Field definition (goede_hosting_company_fields()).
+ * @return string
+ */
+function goede_hosting_company_sanitize_field( $key, $raw, $field ) {
+	switch ( $key ) {
+		case 'email':
+			return sanitize_email( $raw );
+		case 'phone_e164':
+			$e164 = ltrim( (string) preg_replace( '/[^\d+]/', '', str_replace( '(0)', '', $raw ) ), '+' );
+			return '' !== $e164 ? '+' . $e164 : '';
+		case 'whatsapp':
+			return (string) preg_replace( '/\D/', '', $raw );
+	}
+	$type = isset( $field['type'] ) ? $field['type'] : 'text';
+	if ( 'checkbox' === $type ) {
+		return '' !== $raw && '0' !== $raw ? '1' : '';
+	}
+	if ( 'textarea' === $type ) {
+		return mb_substr( sanitize_textarea_field( $raw ), 0, isset( $field['max'] ) ? (int) $field['max'] : 1000 );
+	}
+	return 'email' === $type ? sanitize_email( $raw ) : sanitize_text_field( $raw );
 }
 
 /**
@@ -364,11 +366,13 @@ function goede_hosting_company_page() {
 }
 
 // -----------------------------------------------------------------------------
-// Profielen and Openingstijden: shared with the SEO module (option goede_hosting_seo)
+// Profielen and Openingstijden: stored here, shown and saved by the SEO module too
 // -----------------------------------------------------------------------------
 
 /**
- * Company fields that are the same setting as one in the SEO settings (schema group).
+ * Company fields that the SEO settings show as one of theirs (schema group).
+ * They are stored in the company details only; with this module off, the SEO
+ * module stores them itself.
  *
  * @return array<string, string> Company key => SEO schema key.
  */
@@ -377,21 +381,6 @@ function goede_hosting_company_shared() {
 		'profiles' => 'same_as',
 		'hours'    => 'hours',
 	);
-}
-
-/**
- * A schema value as stored in the SEO settings, or '' when the SEO module is off.
- * Reads the option itself, as the SEO settings fall back on the company option.
- *
- * @param string $seo_key Key in the schema group (same_as, hours).
- * @return string
- */
-function goede_hosting_company_seo_value( $seo_key ) {
-	if ( ! function_exists( 'goede_hosting_seo_settings' ) ) {
-		return '';
-	}
-	$seo = get_option( 'goede_hosting_seo', array() );
-	return isset( $seo['schema'][ $seo_key ] ) && is_scalar( $seo['schema'][ $seo_key ] ) ? (string) $seo['schema'][ $seo_key ] : '';
 }
 
 /**
@@ -412,47 +401,33 @@ function goede_hosting_company_shared_read( $option, $path ) {
 }
 
 /**
- * Company details saved: what changed in the shared fields goes to the SEO settings too.
- * Only a real change counts: a field that was missing and is now empty was not cleared.
+ * The SEO settings with the shared fields from the company details (called by
+ * goede_hosting_seo_settings()).
  *
- * @param mixed $old   Old value (the option name, from add_option_*).
- * @param mixed $value New value.
+ * @param array $settings SEO settings (merged with the defaults).
+ * @return array
  */
-function goede_hosting_company_shared_to_seo( $old, $value ) {
-	if ( ! function_exists( 'goede_hosting_seo_update_settings' ) || ! is_array( $value ) ) {
-		return;
-	}
-	$changes = array();
+function goede_hosting_company_shared_overlay( $settings ) {
+	$stored = get_option( 'goedehosting_company', array() );
 	foreach ( goede_hosting_company_shared() as $field => $seo_key ) {
-		if ( ! isset( $value[ $field ] ) || ! is_scalar( $value[ $field ] ) ) {
-			continue;
-		}
-		$new = (string) $value[ $field ];
-		if ( goede_hosting_company_shared_read( $old, array( $field ) ) !== $new && goede_hosting_company_seo_value( $seo_key ) !== $new ) {
-			$changes[ $seo_key ] = $new;
-		}
+		$settings['schema'][ $seo_key ] = goede_hosting_company_shared_read( $stored, array( $field ) );
 	}
-	if ( $changes ) {
-		goede_hosting_seo_update_settings( array( 'schema' => $changes ) );
-	}
+	return $settings;
 }
-add_action( 'update_option_goedehosting_company', 'goede_hosting_company_shared_to_seo', 10, 2 );
-add_action( 'add_option_goedehosting_company', 'goede_hosting_company_shared_to_seo', 10, 2 );
 
 /**
- * SEO settings saved: what changed in the shared fields goes to the company details too.
+ * Saves shared fields that came in through the SEO settings (form, settings file,
+ * content package) into the company details. Only the keys given are changed.
  *
- * @param mixed $old   Old value (the option name, from add_option_*).
- * @param mixed $value New value.
+ * @param array<string, string> $values SEO schema key => sanitised value.
  */
-function goede_hosting_company_shared_from_seo( $old, $value ) {
+function goede_hosting_company_shared_store( $values ) {
 	$stored  = get_option( 'goedehosting_company', array() );
 	$stored  = is_array( $stored ) ? $stored : array();
 	$changed = false;
 	foreach ( goede_hosting_company_shared() as $field => $seo_key ) {
-		$new = goede_hosting_company_shared_read( $value, array( 'schema', $seo_key ) );
-		if ( goede_hosting_company_shared_read( $old, array( 'schema', $seo_key ) ) !== $new && goede_hosting_company_shared_read( $stored, array( $field ) ) !== $new ) {
-			$stored[ $field ] = $new;
+		if ( array_key_exists( $seo_key, $values ) && goede_hosting_company_shared_read( $stored, array( $field ) ) !== (string) $values[ $seo_key ] ) {
+			$stored[ $field ] = (string) $values[ $seo_key ];
 			$changed          = true;
 		}
 	}
@@ -460,39 +435,53 @@ function goede_hosting_company_shared_from_seo( $old, $value ) {
 		update_option( 'goedehosting_company', $stored );
 	}
 }
-add_action( 'update_option_goede_hosting_seo', 'goede_hosting_company_shared_from_seo', 10, 2 );
-add_action( 'add_option_goede_hosting_seo', 'goede_hosting_company_shared_from_seo', 10, 2 );
 
 /**
- * Keeps both places filled: a shared field that is empty on one side gets the
- * other side's value (sites from before 1.2.2, or a module that was switched off).
- * After this, both hold the same value, so emptying one empties both.
+ * Moves shared fields that the SEO settings still store themselves (saved before
+ * 1.2.5, or while this module was off) into the company details. A filled-in
+ * company value wins. Runs once per such value: afterwards the SEO option no longer
+ * holds them, so this is only an array lookup.
  */
-function goede_hosting_company_shared_fill() {
-	if ( ! function_exists( 'goede_hosting_seo_update_settings' ) ) {
+function goede_hosting_company_shared_adopt() {
+	$seo = get_option( 'goede_hosting_seo', array() );
+	if ( ! is_array( $seo ) || ! isset( $seo['schema'] ) || ! is_array( $seo['schema'] ) ) {
 		return;
 	}
 	$company = get_option( 'goedehosting_company', array() );
 	$company = is_array( $company ) ? $company : array();
-	$to_co   = array();
-	$to_seo  = array();
+	$moved   = false;
+	$filled  = false;
 	foreach ( goede_hosting_company_shared() as $field => $seo_key ) {
-		$here  = goede_hosting_company_shared_read( $company, array( $field ) );
-		$there = goede_hosting_company_seo_value( $seo_key );
-		if ( '' === $here && '' !== $there ) {
-			$to_co[ $field ] = $there;
-		} elseif ( '' !== $here && '' === $there ) {
-			$to_seo[ $seo_key ] = $here;
+		if ( ! array_key_exists( $seo_key, $seo['schema'] ) ) {
+			continue;
+		}
+		$value = goede_hosting_company_shared_read( $seo, array( 'schema', $seo_key ) );
+		unset( $seo['schema'][ $seo_key ] );
+		$moved = true;
+		if ( '' !== $value && '' === goede_hosting_company_shared_read( $company, array( $field ) ) ) {
+			$company[ $field ] = $value;
+			$filled            = true;
 		}
 	}
-	if ( $to_co ) {
-		update_option( 'goedehosting_company', array_merge( $company, $to_co ) );
+	if ( $filled ) {
+		update_option( 'goedehosting_company', $company );
 	}
-	if ( $to_seo ) {
-		goede_hosting_seo_update_settings( array( 'schema' => $to_seo ) );
+	if ( $moved ) {
+		update_option( 'goede_hosting_seo', $seo );
 	}
 }
-add_action( 'init', 'goede_hosting_company_shared_fill', 20 );
+add_action( 'init', 'goede_hosting_company_shared_adopt', 1 );
+
+/**
+ * The SEO settings show the company details: read them again when those change.
+ */
+function goede_hosting_company_shared_refresh() {
+	if ( function_exists( 'goede_hosting_seo_settings' ) ) {
+		goede_hosting_seo_settings( true );
+	}
+}
+add_action( 'update_option_goedehosting_company', 'goede_hosting_company_shared_refresh' );
+add_action( 'add_option_goedehosting_company', 'goede_hosting_company_shared_refresh' );
 
 // -----------------------------------------------------------------------------
 // Shortcodes
