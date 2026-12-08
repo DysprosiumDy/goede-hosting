@@ -21,9 +21,9 @@ another one brings it along when switched on, and is switched off with it. Data 
 
 | Module | What | Admin |
 | --- | --- | --- |
-| `company` | Company details, shortcodes, block bindings | Instellingen > Bedrijfsgegevens |
+| `company` | Company details, shortcodes, block bindings | Instellingen > Bedrijfsgegevens (Editors too) |
 | `contact-form` | Forms built in the editor, the theme's contact form, stored submissions, privacy tools, daily cleanup | Goede Hosting > Formulieren, Inzendingen (+ Instellingen) |
-| `seo` | Titles, descriptions, previews, robots, canonical, Open Graph / X, sitemap, robots.txt, llms.txt | Goede Hosting > SEO, editor panel SEO |
+| `seo` | Titles, descriptions, previews, robots, canonical, Open Graph / X, sitemap, robots.txt, llms.txt | Goede Hosting > SEO and SEO-overzicht (Editors too), editor panel SEO |
 | `importer` | Imports a content package (pages, media, company details) and exports the site's content as one; administrators only | Weergave > Goede Hosting Importeer Inhoud |
 | `whatsapp-button` | Floating WhatsApp button (needs `company`) | checkbox in Bedrijfsgegevens |
 
@@ -59,6 +59,33 @@ The module's file is loaded on `after_setup_theme` (priority 1) when the module 
 `goede_hosting_module_loaded` fires with its name. `goede_hosting_module_active( 'mijn-module' )` tells whether it runs.
 Put its admin page under the **Goede Hosting** menu (`add_submenu_page( 'goede-hosting', … )`). On plugin deactivation
 the action `goede_hosting_deactivate` fires (clear your cron jobs there).
+
+## Who may do what
+Clients are usually Editors ("Redacteur"), not administrators. Everyone who can edit pages (`edit_pages`: Editors and
+Administrators) may view and save **Bedrijfsgegevens**, the **SEO settings** and the **SEO-overzicht** (with its
+Yoast / Rank Math import tab). One capability per area, from a filterable function (`includes/capabilities.php`);
+nothing is stored in the roles:
+
+| Area | Function | Filter | Default |
+| --- | --- | --- | --- |
+| Bedrijfsgegevens (incl. saving through `options.php`) | `goede_hosting_company_capability()` | `goede_hosting_company_capability` | `edit_pages` |
+| SEO settings, SEO-overzicht and its import tab | `goede_hosting_seo_capability()` | `goede_hosting_seo_capability` | `edit_pages` |
+
+```php
+// Only administrators again, on one site:
+add_filter( 'goede_hosting_company_capability', fn() => 'manage_options' );
+add_filter( 'goede_hosting_seo_capability', fn() => 'manage_options' );
+```
+
+Editors find Bedrijfsgegevens under **Instellingen** (WordPress shows that menu with only the entries they may open)
+and SEO under **Goede Hosting**. On those screens these parts stay for administrators (`manage_options`):
+the Google / Bing **verification codes** (they prove ownership of the site to Search Console and Bing; shown read-only,
+kept on save), **Instellingen overzetten** (settings download and upload, which can bring redirects), and in the import
+tab the **redirects** and the noindex of categories and tags. In the SEO-overzicht **noindex** follows the advanced
+capability (`goede_hosting_seo_advanced_capability`, default `manage_options`), as in the editor panel, and a row is
+only saved when the user may edit that post. Everything else stays for administrators: Modules, the forms' recipients,
+notifications and webhooks, Inzendingen and its settings, Doorverwijzingen, Search Console, the SEO-alarm, the importer
+and exporter, and plugin updates.
 
 ## SEO (`seo`)
 Works the moment it is on, without configuration. Stays silent (nothing in `<head>`, no sitemap changes) when another SEO
@@ -181,7 +208,7 @@ inhoudspakket*, *Automatische tekst* (a copied automatic description; *Verouderd
 - **Advanced fields** (page type, noindex, nofollow, canonical) are in a collapsed group "Geavanceerd" for users with
   `manage_options` (filter `goede_hosting_seo_advanced_capability`); others don't see them and can't change them
   through the REST API either. A page on noindex shows a notice to everyone.
-- **SEO-overzicht** (Goede Hosting > SEO-overzicht, administrators): all pages and posts in one table with SEO title,
+- **SEO-overzicht** (Goede Hosting > SEO-overzicht, Editors and Administrators, see "Who may do what"): all pages and posts in one table with SEO title,
   description, keyphrase and noindex editable in bulk (each field labelled automatic / own / imported), and per page what
   needs attention: too long, little text, images without alt, no page linking to it (menu links count), broken links,
   the same title or description as another page, noindex; automatic keyphrase and description are shown in grey. Click a problem to filter;

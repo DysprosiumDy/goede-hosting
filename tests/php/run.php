@@ -13,6 +13,7 @@
 // phpcs:disable -- test code.
 
 require __DIR__ . '/bootstrap.php';
+require dirname( __DIR__, 2 ) . '/includes/capabilities.php';
 $seo = dirname( __DIR__, 2 ) . '/includes/seo/';
 require $seo . 'lib/text.php';
 require $seo . 'lib/paths.php';
@@ -25,6 +26,7 @@ require $seo . 'import.php';
 require $seo . 'redirects/admin.php';
 require dirname( __DIR__, 2 ) . '/includes/contact-form/client-ip.php';
 require $seo . 'search-console/api.php';
+require $seo . 'settings.php';
 
 $failed = 0;
 $passed = 0;
@@ -205,6 +207,25 @@ check( 'store: emptied is emptied', $GLOBALS['gh_test_options']['goedehosting_co
 $GLOBALS['gh_test_options']['goede_hosting_seo'] = 'kapot';
 goede_hosting_company_shared_adopt();
 check( 'adopt: a broken SEO option is left alone', $GLOBALS['gh_test_options']['goede_hosting_seo'], 'kapot' );
+
+// --- Capabilities: Bedrijfsgegevens and SEO for everyone who can edit pages ---------
+check( 'capability: company default is edit_pages', goede_hosting_company_capability(), 'edit_pages' );
+check( 'capability: SEO default is edit_pages', goede_hosting_seo_capability(), 'edit_pages' );
+check( 'capability: options.php saves Bedrijfsgegevens with the company capability', goede_hosting_company_option_page_capability(), 'edit_pages' );
+check( 'capability: options.php saves the SEO settings with the SEO capability', goede_hosting_seo_option_page_capability(), 'edit_pages' );
+$GLOBALS['gh_test_filters']['goede_hosting_company_capability'] = fn() => 'manage_options';
+$GLOBALS['gh_test_filters']['goede_hosting_seo_capability']     = fn() => 'edit_others_pages';
+check( 'capability: a site can tighten Bedrijfsgegevens', array( goede_hosting_company_capability(), goede_hosting_company_option_page_capability() ), array( 'manage_options', 'manage_options' ) );
+check( 'capability: a site can change the SEO capability', array( goede_hosting_seo_capability(), goede_hosting_seo_option_page_capability() ), array( 'edit_others_pages', 'edit_others_pages' ) );
+$GLOBALS['gh_test_filters']['goede_hosting_company_capability'] = fn() => '';
+$GLOBALS['gh_test_filters']['goede_hosting_seo_capability']     = fn() => null;
+check( 'capability: an empty filter result falls back to edit_pages', array( goede_hosting_company_capability(), goede_hosting_seo_capability() ), array( 'edit_pages', 'edit_pages' ) );
+$GLOBALS['gh_test_filters'] = array();
+$GLOBALS['gh_test_caps']    = array( 'edit_pages' );
+check( 'capability: an Editor is no SEO administrator (verification codes, transfer)', goede_hosting_seo_can_admin(), false );
+$GLOBALS['gh_test_caps'] = array( 'edit_pages', 'manage_options' );
+check( 'capability: an administrator is', goede_hosting_seo_can_admin(), true );
+$GLOBALS['gh_test_caps'] = array();
 
 echo "\n$passed passed, $failed failed\n";
 exit( $failed ? 1 : 0 );

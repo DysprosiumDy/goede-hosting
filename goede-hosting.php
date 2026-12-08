@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Goede Hosting
  * Description: Basisfunctionaliteit voor WordPress sites gebouwd door Goede Hosting, in modules: bedrijfsgegevens, formulieren (bouwen in de editor) met inzendingen, SEO, inhoud importeren en een WhatsApp-knop.
- * Version: 1.2.7
+ * Version: 1.2.8
  * Requires at least: 6.6
  * Requires PHP: 8.5
  * Update URI: https://github.com/DysprosiumDy/goede-hosting
@@ -14,13 +14,14 @@
 defined( 'ABSPATH' ) || exit;
 
 /** Current plugin version (keep equal to the Version header above). */
-define( 'GOEDE_HOSTING_VERSION', '1.2.7' );
+define( 'GOEDE_HOSTING_VERSION', '1.2.8' );
 
 /** Plugin directory and URL (with trailing slash). */
 define( 'GOEDE_HOSTING_DIR', plugin_dir_path( __FILE__ ) );
 define( 'GOEDE_HOSTING_URL', plugin_dir_url( __FILE__ ) );
 
 require_once GOEDE_HOSTING_DIR . 'includes/helpers.php';
+require_once GOEDE_HOSTING_DIR . 'includes/capabilities.php';
 require_once GOEDE_HOSTING_DIR . 'includes/parsers.php';
 require_once GOEDE_HOSTING_DIR . 'includes/updater.php';
 require_once GOEDE_HOSTING_DIR . 'includes/modules.php';

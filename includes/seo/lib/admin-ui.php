@@ -40,12 +40,13 @@ function goede_hosting_seo_flash_render( $screen ) {
 }
 
 /**
- * Stops an admin action unless the user may manage the site and the nonce is right.
+ * Stops an admin action unless the user has the capability and the nonce is right.
  *
- * @param string $action Nonce action.
+ * @param string $action     Nonce action.
+ * @param string $capability Capability needed (default: manage the site).
  */
-function goede_hosting_seo_admin_guard( $action ) {
-	if ( ! current_user_can( 'manage_options' ) ) {
+function goede_hosting_seo_admin_guard( $action, $capability = 'manage_options' ) {
+	if ( ! current_user_can( $capability ) ) {
 		wp_die( esc_html__( 'Je mag dit niet doen.', 'goede-hosting' ), 403 );
 	}
 	check_admin_referer( $action );

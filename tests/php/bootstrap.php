@@ -29,8 +29,16 @@ function add_action() {}
 function add_filter() {}
 function add_shortcode() {}
 function register_activation_hook() {}
+// Filters: tests put a callback in $GLOBALS['gh_test_filters'][ hook ] (add_filter stays a no-op,
+// so the plugin's own hooks never run here).
+$GLOBALS['gh_test_filters'] = array();
 function apply_filters( $hook, $value ) {
-	return $value;
+	return isset( $GLOBALS['gh_test_filters'][ $hook ] ) ? call_user_func( $GLOBALS['gh_test_filters'][ $hook ], $value ) : $value;
+}
+// Capabilities of the current test user.
+$GLOBALS['gh_test_caps'] = array();
+function current_user_can( $capability ) {
+	return in_array( $capability, $GLOBALS['gh_test_caps'], true );
 }
 function do_action() {}
 function __( $text ) {

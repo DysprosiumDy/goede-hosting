@@ -270,13 +270,25 @@ function goede_hosting_company_register_setting() {
 add_action( 'admin_init', 'goede_hosting_company_register_setting' );
 
 /**
- * Adds Settings > Bedrijfsgegevens.
+ * Lets options.php save Bedrijfsgegevens with the company capability (it asks
+ * for manage_options otherwise).
+ *
+ * @return string
+ */
+function goede_hosting_company_option_page_capability() {
+	return goede_hosting_company_capability();
+}
+add_filter( 'option_page_capability_goedehosting_company', 'goede_hosting_company_option_page_capability' );
+
+/**
+ * Adds Settings > Bedrijfsgegevens. Users without manage_options (Editors) still
+ * see it there: WordPress shows the Settings menu with only the entries they may open.
  */
 function goede_hosting_company_menu() {
 	add_options_page(
 		__( 'Bedrijfsgegevens', 'goede-hosting' ),
 		__( 'Bedrijfsgegevens', 'goede-hosting' ),
-		'manage_options',
+		goede_hosting_company_capability(),
 		'goedehosting-bedrijfsgegevens',
 		'goede_hosting_company_page'
 	);
@@ -309,7 +321,7 @@ function goede_hosting_company_shortcode_hint( $codes ) {
  * Renders the settings screen.
  */
 function goede_hosting_company_page() {
-	if ( ! current_user_can( 'manage_options' ) ) {
+	if ( ! current_user_can( goede_hosting_company_capability() ) ) {
 		return;
 	}
 	$c = goede_hosting_company();

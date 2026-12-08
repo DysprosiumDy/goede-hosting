@@ -521,7 +521,7 @@ function goede_hosting_seo_editor_assets() {
 				'advanced'     => goede_hosting_seo_can_advanced(),
 				'lightSlugs'   => goede_hosting_seo_light_slugs(),
 				'privacyId'    => (int) get_option( 'wp_page_for_privacy_policy' ),
-				'overviewUrl'  => current_user_can( 'manage_options' ) ? admin_url( 'admin.php?page=goede-hosting-seo-overview' ) : '',
+				'overviewUrl'  => current_user_can( goede_hosting_seo_capability() ) ? admin_url( 'admin.php?page=goede-hosting-seo-overview' ) : '',
 			)
 		) . ';',
 		'before'

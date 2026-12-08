@@ -36,6 +36,10 @@ function goede_hosting_seo_sanitize( $input ) {
 				$input[ $group ] = $current[ $group ];
 			}
 		}
+		// The verification codes are for administrators only (see settings.php): others keep them.
+		if ( ! current_user_can( 'manage_options' ) ) {
+			$input['verify'] = $current['verify'];
+		}
 	} else {
 		// Not the settings form: what is missing is not "off". A stored or exported set
 		// ("_v") starts from the defaults, a partial update from the current settings.

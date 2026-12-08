@@ -1,7 +1,10 @@
 <?php
 /**
- * SEO module: Goede Hosting > SEO (administrators). One page, sensible defaults
- * already filled in; everything is optional.
+ * SEO module: Goede Hosting > SEO (everyone with goede_hosting_seo_capability(),
+ * by default Editors and Administrators). One page, sensible defaults already
+ * filled in; everything is optional. Administrators only: the Search Console and
+ * Bing verification codes (they prove ownership of the site to those services)
+ * and moving settings between sites (that also brings redirects).
  *
  * @package GoedeHosting
  */
@@ -12,9 +15,30 @@ defined( 'ABSPATH' ) || exit;
  * Menu item.
  */
 function goede_hosting_seo_menu() {
-	add_submenu_page( 'goede-hosting', __( 'SEO', 'goede-hosting' ), __( 'SEO', 'goede-hosting' ), 'manage_options', 'goede-hosting-seo', 'goede_hosting_seo_page' );
+	add_submenu_page( 'goede-hosting', __( 'SEO', 'goede-hosting' ), __( 'SEO', 'goede-hosting' ), goede_hosting_seo_capability(), 'goede-hosting-seo', 'goede_hosting_seo_page' );
 }
 add_action( 'admin_menu', 'goede_hosting_seo_menu', 20 );
+
+/**
+ * Lets options.php save the SEO settings with the SEO capability (it asks for
+ * manage_options otherwise).
+ *
+ * @return string
+ */
+function goede_hosting_seo_option_page_capability() {
+	return goede_hosting_seo_capability();
+}
+add_filter( 'option_page_capability_goede_hosting_seo', 'goede_hosting_seo_option_page_capability' );
+
+/**
+ * Whether the current user may change the parts of the SEO settings that stay
+ * for administrators (verification codes, moving settings between sites).
+ *
+ * @return bool
+ */
+function goede_hosting_seo_can_admin() {
+	return current_user_can( 'manage_options' );
+}
 
 /**
  * Registers the option.
@@ -52,7 +76,7 @@ function goede_hosting_seo_setting_badge( $path, $target, $fallback = '' ) {
  * The settings page.
  */
 function goede_hosting_seo_page() {
-	if ( ! current_user_can( 'manage_options' ) ) {
+	if ( ! current_user_can( goede_hosting_seo_capability() ) ) {
 		return;
 	}
 	wp_enqueue_media();
@@ -91,7 +115,9 @@ function goede_hosting_seo_page() {
 
 	submit_button();
 	echo '</form>';
-	goede_hosting_seo_transfer_box();
+	if ( goede_hosting_seo_can_admin() ) {
+		goede_hosting_seo_transfer_box();
+	}
 	echo '</div>';
 	?>
 	<style>
@@ -174,7 +200,12 @@ function goede_hosting_seo_golive_checks() {
 	$s      = goede_hosting_seo_settings();
 	$front  = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_on_front' ) : 0;
 	$checks = array();
-	$add    = function ( $ok, $good, $bad, $link = '', $label = '' ) use ( &$checks ) {
+	$admin  = goede_hosting_seo_can_admin();
+	$add    = function ( $ok, $good, $bad, $link = '', $label = '' ) use ( &$checks, $admin ) {
+		// Links to WordPress' own settings screens only for those who may open them.
+		if ( ! $admin && 0 === strpos( $link, admin_url( 'options-' ) ) ) {
+			$link = '';
+		}
 		$checks[] = array_filter(
 			array(
 				'ok'    => (bool) $ok,
@@ -527,8 +558,10 @@ function goede_hosting_seo_section_redirects( $s, $field ) {
 	echo '<h2>' . esc_html__( 'Doorverwijzingen en snel indexeren', 'goede-hosting' ) . '</h2><table class="form-table" role="presentation"><tbody>';
 	if ( function_exists( 'goede_hosting_redirect_tables' ) ) {
 		goede_hosting_seo_section_shown( $field, 'redirects' );
+		// Doorverwijzingen is an administrator screen: the link only for those who may open it.
+		$link = goede_hosting_seo_can_admin() ? '<p class="description"><a href="' . esc_url( admin_url( 'admin.php?page=goede-hosting-redirects' ) ) . '">' . esc_html__( 'Naar Doorverwijzingen', 'goede-hosting' ) . '</a></p>' : '';
 		printf(
-			'<tr><th scope="row">%1$s</th><td><fieldset><label><input type="checkbox" name="%2$s" value="1"%3$s> %4$s</label><br><label><input type="checkbox" name="%5$s" value="1"%6$s> %7$s</label><p class="description"><a href="%8$s">%9$s</a></p></fieldset></td></tr>',
+			'<tr><th scope="row">%1$s</th><td><fieldset><label><input type="checkbox" name="%2$s" value="1"%3$s> %4$s</label><br><label><input type="checkbox" name="%5$s" value="1"%6$s> %7$s</label>%8$s</fieldset></td></tr>',
 			esc_html__( 'Doorverwijzingen', 'goede-hosting' ),
 			esc_attr( $field( array( 'redirects', 'auto' ) ) ),
 			checked( ! empty( $s['redirects']['auto'] ), true, false ),
@@ -536,8 +569,7 @@ function goede_hosting_seo_section_redirects( $s, $field ) {
 			esc_attr( $field( array( 'redirects', 'log_404' ) ) ),
 			checked( ! empty( $s['redirects']['log_404'] ), true, false ),
 			esc_html__( 'Bijhouden welke adressen "niet gevonden" geven (zonder IP-adressen)', 'goede-hosting' ),
-			esc_url( admin_url( 'admin.php?page=goede-hosting-redirects' ) ),
-			esc_html__( 'Naar Doorverwijzingen', 'goede-hosting' )
+			$link // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 		);
 	}
 	if ( ! function_exists( 'goede_hosting_indexnow_key' ) ) {
@@ -563,17 +595,20 @@ function goede_hosting_seo_section_redirects( $s, $field ) {
  */
 function goede_hosting_seo_section_files( $s, $field ) {
 	echo '<h2>' . esc_html__( 'Verificatie en bestanden', 'goede-hosting' ) . '</h2><table class="form-table" role="presentation"><tbody>';
+	// A verification code proves ownership of the site to Google or Bing: administrators only.
+	$admin = goede_hosting_seo_can_admin();
 	foreach ( array(
 		'google' => 'Google Search Console',
 		'bing'   => 'Bing Webmaster Tools',
 	) as $key => $label ) {
 		printf(
-			'<tr><th scope="row"><label for="gh-seo-v-%1$s">%2$s</label></th><td><input type="text" class="regular-text code" id="gh-seo-v-%1$s" name="%3$s" value="%4$s"><p class="description">%5$s</p></td></tr>',
+			'<tr><th scope="row"><label for="gh-seo-v-%1$s">%2$s</label></th><td><input type="text" class="regular-text code" id="gh-seo-v-%1$s" name="%3$s" value="%4$s"%6$s><p class="description">%5$s</p></td></tr>',
 			esc_attr( $key ),
 			esc_html( $label ),
 			esc_attr( $field( array( 'verify', $key ) ) ),
 			esc_attr( $s['verify'][ $key ] ),
-			esc_html__( 'De code uit de HTML-tag (de hele tag plakken mag ook).', 'goede-hosting' )
+			esc_html( $admin ? __( 'De code uit de HTML-tag (de hele tag plakken mag ook).', 'goede-hosting' ) : __( 'Alleen een beheerder kan deze code aanpassen.', 'goede-hosting' ) ),
+			$admin ? '' : ' readonly disabled'
 		);
 	}
 	$physical = file_exists( ABSPATH . 'robots.txt' );

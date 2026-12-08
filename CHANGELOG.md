@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.8 (2026-12-09)
+- **Editors may change Bedrijfsgegevens and the SEO settings.** Everyone who can edit pages (`edit_pages`: Editors and Administrators) can now open and save Instellingen > Bedrijfsgegevens, Goede Hosting > SEO and Goede Hosting > SEO-overzicht (with the Yoast / Rank Math import tab). Saving through `options.php` works for them (`option_page_capability_*` filters). One capability per area, filterable per site: `goede_hosting_company_capability()` / filter `goede_hosting_company_capability` and `goede_hosting_seo_capability()` / filter `goede_hosting_seo_capability` (both default `edit_pages`; new file `includes/capabilities.php`). No role changes are stored.
+- Still for administrators only on those screens: the Google and Bing verification codes (read-only for others and kept when they save), "Instellingen overzetten" (settings download / upload), and importing redirects and the noindex of categories and tags from Yoast or Rank Math. In the SEO-overzicht, noindex can only be changed with the advanced SEO capability (as in the editor panel), and a row is only saved when the user may edit that post; the import also skips posts and terms the user may not edit.
+- On the SEO page, links to administrator screens (Doorverwijzingen, WordPress' own settings in the go-live checklist) are only shown to those who can open them.
+- All other admin screens stay administrator-only (Modules, forms' recipients/notifications/webhooks, Inzendingen settings, Doorverwijzingen, Search Console, SEO-alarm, importer/exporter, updates).
+
 ## 1.2.7 (2026-12-01)
 - Shorter explanation under "Inhoud exporteren" on the importer page.
 

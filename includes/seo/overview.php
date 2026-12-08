@@ -1,6 +1,9 @@
 <?php
 /**
- * SEO module: Goede Hosting > SEO-overzicht (administrators).
+ * SEO module: Goede Hosting > SEO-overzicht (everyone with
+ * goede_hosting_seo_capability(), by default Editors and Administrators; each
+ * row is only saved when the user may edit that post, and noindex only with
+ * goede_hosting_seo_can_advanced()).
  *
  * All pages and posts in one table: SEO title, description, keyphrase and
  * noindex editable in bulk, plus what still needs work per page (no keyphrase,
@@ -20,7 +23,7 @@ const GOEDE_HOSTING_SEO_STATS_VERSION = '2';
  * Menu item.
  */
 function goede_hosting_seo_overview_menu() {
-	add_submenu_page( 'goede-hosting', __( 'SEO-overzicht', 'goede-hosting' ), __( 'SEO-overzicht', 'goede-hosting' ), 'manage_options', 'goede-hosting-seo-overview', 'goede_hosting_seo_overview_page' );
+	add_submenu_page( 'goede-hosting', __( 'SEO-overzicht', 'goede-hosting' ), __( 'SEO-overzicht', 'goede-hosting' ), goede_hosting_seo_capability(), 'goede-hosting-seo-overview', 'goede_hosting_seo_overview_page' );
 }
 add_action( 'admin_menu', 'goede_hosting_seo_overview_menu', 20 );
 
@@ -108,7 +111,9 @@ function goede_hosting_seo_post_issues( $post, $incoming ) {
  * Saves the bulk editor.
  */
 function goede_hosting_seo_overview_save() {
-	goede_hosting_seo_admin_guard( 'gh_seo_bulk' );
+	goede_hosting_seo_admin_guard( 'gh_seo_bulk', goede_hosting_seo_capability() );
+	// noindex is an advanced field (as in the editor panel): only who may set it there.
+	$advanced = goede_hosting_seo_can_advanced();
 	// phpcs:disable WordPress.Security.NonceVerification -- checked in goede_hosting_seo_admin_guard().
 	$rows    = isset( $_POST['rows'] ) && is_array( $_POST['rows'] ) ? wp_unslash( $_POST['rows'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- each value goes through the meta sanitiser below.
 	$changed = 0;
@@ -125,7 +130,10 @@ function goede_hosting_seo_overview_save() {
 			'_gh_seo_keyphrase' => trim( implode( "\n", array_merge( array( (string) ( $row['keyphrase'] ?? '' ) ), $extra ) ) ),
 			'_gh_seo_noindex'   => ! empty( $row['noindex'] ),
 		);
-		$any    = false;
+		if ( ! $advanced ) {
+			unset( $values['_gh_seo_noindex'] );
+		}
+		$any = false;
 		foreach ( $values as $key => $value ) {
 			$clean = call_user_func( goede_hosting_seo_sanitizer( $key ), $value );
 			$old   = get_post_meta( $id, $key, true );
@@ -155,7 +163,7 @@ add_action( 'admin_post_gh_seo_bulk', 'goede_hosting_seo_overview_save' );
  * The page.
  */
 function goede_hosting_seo_overview_page() {
-	if ( ! current_user_can( 'manage_options' ) ) {
+	if ( ! current_user_can( goede_hosting_seo_capability() ) ) {
 		return;
 	}
 	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only view parameters.
@@ -278,6 +286,7 @@ function goede_hosting_seo_overview_page() {
 	echo '</select><input type="search" name="s" value="' . esc_attr( $search ) . '" placeholder="' . esc_attr__( 'Zoeken', 'goede-hosting' ) . '"><button class="button">' . esc_html__( 'Filteren', 'goede-hosting' ) . '</button></form>';
 
 	$per_page = 20;
+	$advanced = goede_hosting_seo_can_advanced();
 	$total    = count( $rows );
 	$rows     = array_slice( $rows, ( $paged - 1 ) * $per_page, $per_page );
 	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_seo_bulk">';
@@ -318,7 +327,7 @@ function goede_hosting_seo_overview_page() {
 			esc_attr( $kp ),
 			/* translators: %s: page title. */
 			esc_attr( sprintf( __( 'Noindex voor %s', 'goede-hosting' ), get_the_title( $post ) ) ),
-			checked( (bool) get_post_meta( $post->ID, '_gh_seo_noindex', true ), true, false ),
+			checked( (bool) get_post_meta( $post->ID, '_gh_seo_noindex', true ), true, false ) . ( $advanced ? '' : ' disabled' ),
 			'' !== $badges ? $badges : '<span style="color:#00a32a">' . esc_html__( 'In orde', 'goede-hosting' ) . '</span>', // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 			goede_hosting_seo_field_badge( $post->ID, '_gh_seo_title' ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the function.
 			goede_hosting_seo_field_badge( $post->ID, '_gh_seo_desc' ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in the function.

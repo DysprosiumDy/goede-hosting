@@ -161,9 +161,10 @@ function goede_hosting_seo_import_set( $kind, $id, $key, $value, $overwrite, $so
  *
  * @param string $source    'yoast' or 'rankmath'.
  * @param bool   $overwrite Overwrite existing values.
+ * @param bool   $redirects Import the redirects too (administrators).
  * @return array{posts: int, terms: int, redirects: int}
  */
-function goede_hosting_seo_import_run( $source, $overwrite ) {
+function goede_hosting_seo_import_run( $source, $overwrite, $redirects = true ) {
 	global $wpdb;
 	$done   = array(
 		'posts'     => 0,
@@ -173,7 +174,7 @@ function goede_hosting_seo_import_run( $source, $overwrite ) {
 	$prefix = 'yoast' === $source ? '_yoast_wpseo_' : 'rank_math_';
 	$ids    = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 20000", $wpdb->esc_like( $prefix ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- admin import.
 	foreach ( array_map( 'absint', $ids ) as $id ) {
-		if ( ! in_array( get_post_type( $id ), goede_hosting_seo_post_types(), true ) ) {
+		if ( ! in_array( get_post_type( $id ), goede_hosting_seo_post_types(), true ) || ! current_user_can( 'edit_post', $id ) ) {
 			continue;
 		}
 		$values = goede_hosting_seo_import_post_values( $source, $id );
@@ -196,9 +197,9 @@ function goede_hosting_seo_import_run( $source, $overwrite ) {
 
 	$done['terms'] = goede_hosting_seo_import_terms( $source, $overwrite );
 
-	// Redirects.
-	$redirects = goede_hosting_seo_import_redirect_list( $source );
-	foreach ( function_exists( 'goede_hosting_redirect_save' ) ? $redirects : array() as $r ) {
+	// Redirects (only when asked: Doorverwijzingen is for administrators).
+	$list = $redirects && function_exists( 'goede_hosting_redirect_save' ) ? goede_hosting_seo_import_redirect_list( $source ) : array();
+	foreach ( $list as $r ) {
 		if ( ! $overwrite && goede_hosting_redirect_find_source( $r['regex'] ? $r['source'] : goede_hosting_redirect_normalize( $r['source'] ), $r['regex'] ) ) {
 			continue;
 		}
@@ -215,11 +216,11 @@ function goede_hosting_seo_import_run( $source, $overwrite ) {
  * Handles the import form.
  */
 function goede_hosting_seo_import_handle() {
-	goede_hosting_seo_admin_guard( 'gh_seo_import' );
+	goede_hosting_seo_admin_guard( 'gh_seo_import', goede_hosting_seo_capability() );
 	// phpcs:disable WordPress.Security.NonceVerification -- checked in goede_hosting_seo_admin_guard().
 	$source = sanitize_key( wp_unslash( $_POST['source'] ?? '' ) );
 	if ( in_array( $source, array( 'yoast', 'rankmath' ), true ) ) {
-		$done = goede_hosting_seo_import_run( $source, ! empty( $_POST['overwrite'] ) );
+		$done = goede_hosting_seo_import_run( $source, ! empty( $_POST['overwrite'] ), current_user_can( 'manage_options' ) );
 		goede_hosting_seo_flash(
 			'overview',
 			sprintf(
@@ -267,6 +268,9 @@ function goede_hosting_seo_import_tab() {
 		echo '</td></tr>';
 	}
 	echo '</tbody></table>';
+	if ( ! current_user_can( 'manage_options' ) ) {
+		echo '<p class="description">' . esc_html__( 'Doorverwijzingen, en noindex van categorieën en tags, neemt alleen een beheerder over.', 'goede-hosting' ) . '</p>';
+	}
 	echo '<p class="description">' . esc_html__( 'Variabelen worden omgezet (%%title%% en %title% worden {titel}, enzovoort). Algemene instellingen zoals het scheidingsteken stel je zelf in bij Goede Hosting > SEO.', 'goede-hosting' ) . '</p>';
 }
 
@@ -326,6 +330,8 @@ function goede_hosting_seo_import_post_values( $source, $id ) {
 function goede_hosting_seo_import_terms( $source, $overwrite ) {
 	global $wpdb;
 	$done = array( 'terms' => 0 );
+	// noindex is an advanced field (as on the term screen): only who may set it there.
+	$advanced = goede_hosting_seo_can_advanced();
 	if ( 'yoast' === $source ) {
 		$meta = get_option( 'wpseo_taxonomy_meta' );
 		foreach ( is_array( $meta ) ? $meta : array() as $taxonomy => $terms ) {
@@ -333,12 +339,12 @@ function goede_hosting_seo_import_terms( $source, $overwrite ) {
 				continue;
 			}
 			foreach ( $terms as $term_id => $data ) {
-				if ( ! is_array( $data ) || ! get_term( (int) $term_id, $taxonomy ) ) {
+				if ( ! is_array( $data ) || ! get_term( (int) $term_id, $taxonomy ) || ! current_user_can( 'edit_term', (int) $term_id ) ) {
 					continue;
 				}
 				$any = goede_hosting_seo_import_set( 'term', (int) $term_id, '_gh_seo_title', goede_hosting_seo_import_vars( (string) ( $data['wpseo_title'] ?? '' ), 'yoast' ), $overwrite, 'import:' . $source );
 				$any = goede_hosting_seo_import_set( 'term', (int) $term_id, '_gh_seo_desc', goede_hosting_seo_import_vars( (string) ( $data['wpseo_desc'] ?? '' ), 'yoast' ), $overwrite, 'import:' . $source ) || $any;
-				if ( 'noindex' === ( $data['wpseo_noindex'] ?? '' ) ) {
+				if ( $advanced && 'noindex' === ( $data['wpseo_noindex'] ?? '' ) ) {
 					$any = goede_hosting_seo_import_set( 'term', (int) $term_id, '_gh_seo_noindex', '1', $overwrite, 'import:' . $source ) || $any;
 				}
 				if ( $any ) {
@@ -350,13 +356,13 @@ function goede_hosting_seo_import_terms( $source, $overwrite ) {
 		$term_ids = $wpdb->get_col( "SELECT DISTINCT term_id FROM {$wpdb->termmeta} WHERE meta_key LIKE 'rank\\_math\\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- admin import.
 		foreach ( array_map( 'absint', $term_ids ) as $term_id ) {
 			$term = get_term( $term_id );
-			if ( ! $term instanceof WP_Term || ! in_array( $term->taxonomy, goede_hosting_seo_taxonomies(), true ) ) {
+			if ( ! $term instanceof WP_Term || ! in_array( $term->taxonomy, goede_hosting_seo_taxonomies(), true ) || ! current_user_can( 'edit_term', $term_id ) ) {
 				continue;
 			}
 			$robots = goede_hosting_seo_import_array( get_term_meta( $term_id, 'rank_math_robots', true ) );
 			$any    = goede_hosting_seo_import_set( 'term', $term_id, '_gh_seo_title', goede_hosting_seo_import_vars( (string) get_term_meta( $term_id, 'rank_math_title', true ), 'rankmath' ), $overwrite, 'import:' . $source );
 			$any    = goede_hosting_seo_import_set( 'term', $term_id, '_gh_seo_desc', goede_hosting_seo_import_vars( (string) get_term_meta( $term_id, 'rank_math_description', true ), 'rankmath' ), $overwrite, 'import:' . $source ) || $any;
-			if ( is_array( $robots ) && in_array( 'noindex', $robots, true ) ) {
+			if ( $advanced && is_array( $robots ) && in_array( 'noindex', $robots, true ) ) {
 				$any = goede_hosting_seo_import_set( 'term', $term_id, '_gh_seo_noindex', '1', $overwrite, 'import:' . $source ) || $any;
 			}
 			if ( $any ) {
