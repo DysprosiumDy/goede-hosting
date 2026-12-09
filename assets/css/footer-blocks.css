@@ -1,0 +1,5 @@
+/* Goede Hosting: layout of the "Sociale media" block; the theme gives it its look. */
+.gh-social { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.gh-social li { margin: 0; padding: 0; }
+.gh-social-link { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; color: inherit; }
+.gh-social-link svg { display: block; }

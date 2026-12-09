@@ -27,6 +27,7 @@ require $seo . 'redirects/admin.php';
 require dirname( __DIR__, 2 ) . '/includes/contact-form/client-ip.php';
 require $seo . 'search-console/api.php';
 require $seo . 'settings.php';
+require dirname( __DIR__, 2 ) . '/includes/footer-blocks.php';
 
 $failed = 0;
 $passed = 0;
@@ -226,6 +227,14 @@ check( 'capability: an Editor is no SEO administrator (verification codes, trans
 $GLOBALS['gh_test_caps'] = array( 'edit_pages', 'manage_options' );
 check( 'capability: an administrator is', goede_hosting_seo_can_admin(), true );
 $GLOBALS['gh_test_caps'] = array();
+
+// --- Footer blocks: credit and social media icons ------------------------------------------
+check( 'credit: link to goedehosting.nl in a new tab', goede_hosting_credit_link(), '<a class="goedehosting-credit-link" href="https://goedehosting.nl/" target="_blank" rel="noopener">Gebouwd door Goede Hosting</a>' );
+$links = goede_hosting_social_links( "https://www.youtube.com/@chiropro4435\r\n https://www.instagram.com/chiroprolent/ \nhttps://g.page/r/abc\nhttps://instagram.com/second\nhttps://nl.linkedin.com/company/x\nniet-een-adres\nhttps://evil.com/instagram.com" );
+check( 'social: platforms in the order typed, one per platform, no icon for others', array_column( $links, 'slug' ), array( 'youtube', 'instagram', 'linkedin' ) );
+check( 'social: the first URL of a platform is kept', $links[1]['url'], 'https://www.instagram.com/chiroprolent/' );
+check( 'social: no profiles, no links', goede_hosting_social_links( '' ), array() );
+check( 'social: only http(s)', goede_hosting_social_links( "javascript:alert(1)//instagram.com\nftp://instagram.com/x" ), array() );
 
 echo "\n$passed passed, $failed failed\n";
 exit( $failed ? 1 : 0 );

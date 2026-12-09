@@ -402,6 +402,20 @@ Off until *Zwevende WhatsApp-knop tonen* is ticked in Bedrijfsgegevens and a Wha
 `.gh-whatsapp-button` (stylesheet handle `goede-hosting-whatsapp`); filters `goede_hosting_whatsapp_button_link`,
 `goede_hosting_whatsapp_button_html`.
 
+## Footer blocks (always on)
+`includes/footer-blocks.php`, not a module (it can't be switched off in Modules). Both blocks render on the server,
+so the Site Editor shows them as the site does; the plugin's CSS only lays the icons out, the theme styles them.
+- **Gebouwd door Goede Hosting** (`goede-hosting/credit`, shortcode `[goedehosting_credit]`): `<p class="goedehosting-credit">`
+  with a link (`goedehosting-credit-link`) to https://goedehosting.nl/ in a new tab. Inserted **locked against
+  removal** (the block's `lock` defaults to `{"remove": true}`): it can be moved anywhere, deleting it takes a
+  deliberate unlock first. Every theme's default footer contains it (goede-hosting-tools, AGENTS.md §6); where it ends
+  up on a live site, or whether it stays, is up to the client.
+- **Sociale media** (`goede-hosting/sociale-media`, shortcode `[goedehosting_sociale_media]`): `<ul class="gh-social">`
+  with an icon link (`gh-social-link gh-social-<platform>`, new tab, aria-label "<site> op Instagram …") for each
+  profile in Bedrijfsgegevens > Sociale media en profielen that is Instagram, YouTube, Facebook, LinkedIn, X, TikTok or
+  Pinterest (one per platform, in the order typed). Other profiles get no icon. Without any it renders nothing (the
+  editor shows a hint).
+
 ## Development
 WordPress Coding Standards + PHP 8.5 compatibility: `phpcs` in this folder (`phpcs.xml.dist`), `phpcbf` fixes spacing.
 Tests (no WordPress or build step needed): `php tests/php/run.php` for the pure SEO functions (templates, paths, the
