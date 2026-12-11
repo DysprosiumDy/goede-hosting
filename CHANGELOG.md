@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.10 (2026-12-11)
+- **Old sitemap addresses redirect to the sitemap.** `/sitemap_index.xml` (the address of Yoast SEO and Rank Math, which Google knows after a site moves to this plugin) and `/sitemap.xml` now redirect with a 301 to WordPress' own `/wp-sitemap.xml`, instead of giving 404. Only when the address would otherwise give 404 and no other SEO plugin is active; a redirect set in Doorverwijzingen goes first. The redirect isn't written to the 404 log.
+
 ## 1.2.9 (2026-12-09)
 - New block **Gebouwd door Goede Hosting** (`goede-hosting/credit`, shortcode `[goedehosting_credit]`): the link to goedehosting.nl, opening in a new tab. It is inserted locked against removal: it can be moved, deleting it needs a deliberate unlock first.
 - New block **Sociale media** (`goede-hosting/sociale-media`, shortcode `[goedehosting_sociale_media]`): an icon link for each social profile in Bedrijfsgegevens (Instagram, YouTube, Facebook, LinkedIn, X, TikTok, Pinterest). Both blocks render on the server, so they look the same in the Site Editor; the theme styles them.

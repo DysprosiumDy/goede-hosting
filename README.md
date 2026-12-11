@@ -139,6 +139,8 @@ inhoudspakket*, *Automatische tekst* (a copied automatic description; *Verouderd
   the settings, first image on the page, logo or site icon), `twitter:card`, optional `twitter:site`.
 - **Sitemap**: WordPress' own `/wp-sitemap.xml`, tuned: noindex pages and terms and excluded post types left out, the
   static front page not listed twice, `lastmod` on every entry, the author sitemap only when author pages are indexed.
+  The old addresses `/sitemap_index.xml` (Yoast SEO, Rank Math) and `/sitemap.xml` redirect to it (301) when they
+  would give 404, so a site that moved from Yoast or Rank Math needs no manual redirect for the address Google knows.
 - **SEO-alarm**: a notice for administrators on every admin screen when a live site discourages search engines, or
   the home page or a page in the menu is noindex (not on test, staging or local addresses; hidden for a week on request).
 - **Broken internal links**: links through a redirect, to a removed, trashed or unpublished page, or to an address in

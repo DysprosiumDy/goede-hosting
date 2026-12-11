@@ -95,6 +95,9 @@ function wp_parse_url( $url, $component = -1 ) {
 function home_url( $path = '' ) {
 	return $GLOBALS['gh_test_options']['home'] . '/' . ltrim( (string) $path, '/' );
 }
+function wp_unslash( $value ) {
+	return is_string( $value ) ? stripslashes( $value ) : $value;
+}
 function untrailingslashit( $text ) {
 	return rtrim( (string) $text, '/\\' );
 }

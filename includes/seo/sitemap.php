@@ -6,7 +6,10 @@
  *    taxonomies switched off in Goede Hosting > SEO;
  *  - the static front page is not listed twice (it is already the home URL);
  *  - every entry gets its last modified date (lastmod);
- *  - author sitemaps only when author pages are indexed.
+ *  - author sitemaps only when author pages are indexed;
+ *  - the old addresses /sitemap_index.xml (Yoast SEO, Rank Math) and
+ *    /sitemap.xml lead to it with a 301, so a site that moved from one of
+ *    those plugins doesn't leave Google with a sitemap address that gives 404.
  *
  * WordPress already announces the sitemap in robots.txt.
  *
@@ -141,3 +144,30 @@ function goede_hosting_seo_sitemap_providers( $provider, $name ) {
 	return $provider;
 }
 add_filter( 'wp_sitemaps_add_provider', 'goede_hosting_seo_sitemap_providers', 10, 2 );
+
+/**
+ * Whether a path (relative to the site, normalised) is an old sitemap address:
+ * /sitemap_index.xml (Yoast SEO and Rank Math) or /sitemap.xml.
+ *
+ * @param string $path Path, e.g. from goede_hosting_seo_request_path().
+ * @return bool
+ */
+function goede_hosting_seo_sitemap_is_old_address( $path ) {
+	return in_array( strtolower( (string) $path ), array( '/sitemap_index.xml', '/sitemap.xml' ), true );
+}
+
+/**
+ * Sends an old sitemap address to the sitemap of WordPress (301). Only when the
+ * address would give 404: a real file, another plugin's sitemap or a redirect
+ * set in Doorverwijzingen (handled earlier) goes first. Runs before the 404 log.
+ */
+function goede_hosting_seo_sitemap_redirect_old() {
+	if ( ! is_404() || ! goede_hosting_seo_sitemap_active() || ! function_exists( 'wp_sitemaps_get_server' ) || ! wp_sitemaps_get_server()->sitemaps_enabled() ) {
+		return;
+	}
+	if ( goede_hosting_seo_sitemap_is_old_address( goede_hosting_seo_request_path()['path'] ) ) {
+		wp_safe_redirect( get_sitemap_url( 'index' ), 301, 'Goede Hosting' );
+		exit;
+	}
+}
+add_action( 'template_redirect', 'goede_hosting_seo_sitemap_redirect_old', 0 );

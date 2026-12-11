@@ -27,6 +27,7 @@ require $seo . 'redirects/admin.php';
 require dirname( __DIR__, 2 ) . '/includes/contact-form/client-ip.php';
 require $seo . 'search-console/api.php';
 require $seo . 'settings.php';
+require $seo . 'sitemap.php';
 require dirname( __DIR__, 2 ) . '/includes/footer-blocks.php';
 
 $failed = 0;
@@ -235,6 +236,16 @@ check( 'social: platforms in the order typed, one per platform, no icon for othe
 check( 'social: the first URL of a platform is kept', $links[1]['url'], 'https://www.instagram.com/chiroprolent/' );
 check( 'social: no profiles, no links', goede_hosting_social_links( '' ), array() );
 check( 'social: only http(s)', goede_hosting_social_links( "javascript:alert(1)//instagram.com\nftp://instagram.com/x" ), array() );
+
+// --- Old sitemap addresses ------------------------------------------------------------------
+check( 'old sitemap: Yoast / Rank Math index', goede_hosting_seo_sitemap_is_old_address( '/sitemap_index.xml' ), true );
+check( 'old sitemap: sitemap.xml, any case', goede_hosting_seo_sitemap_is_old_address( '/Sitemap.XML' ), true );
+check( 'old sitemap: not the WordPress sitemap', goede_hosting_seo_sitemap_is_old_address( '/wp-sitemap.xml' ), false );
+check( 'old sitemap: not a Yoast sub-sitemap', goede_hosting_seo_sitemap_is_old_address( '/page-sitemap.xml' ), false );
+$GLOBALS['gh_test_options']['home'] = 'https://example.org';
+$_SERVER['REQUEST_URI'] = '/sitemap_index.xml?x=1';
+check( 'old sitemap: request path of the site', goede_hosting_seo_sitemap_is_old_address( goede_hosting_seo_request_path()['path'] ), true );
+unset( $_SERVER['REQUEST_URI'] );
 
 echo "\n$passed passed, $failed failed\n";
 exit( $failed ? 1 : 0 );
