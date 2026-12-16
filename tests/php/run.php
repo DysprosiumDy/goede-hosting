@@ -18,6 +18,7 @@ $seo = dirname( __DIR__, 2 ) . '/includes/seo/';
 require $seo . 'lib/text.php';
 require $seo . 'lib/paths.php';
 require $seo . 'lib/store.php';
+require $seo . 'lib/render.php';
 require $seo . 'meta.php';
 require $seo . 'schema/schema.php';
 require dirname( __DIR__, 2 ) . '/includes/parsers.php';
@@ -246,6 +247,13 @@ $GLOBALS['gh_test_options']['home'] = 'https://example.org';
 $_SERVER['REQUEST_URI'] = '/sitemap_index.xml?x=1';
 check( 'old sitemap: request path of the site', goede_hosting_seo_sitemap_is_old_address( goede_hosting_seo_request_path()['path'] ), true );
 unset( $_SERVER['REQUEST_URI'] );
+
+// --- Automatic description ------------------------------------------------------------------
+$intro = '<p>Hieronder vind je antwoorden op de vragen die we het vaakst horen.</p>';
+check( 'auto description: hidden paragraph left out', goede_hosting_seo_auto_from_html( $intro . '<p class="faq-no-results" role="status" hidden>Geen vragen gevonden. Neem gerust contact met ons op.</p>' ), 'Hieronder vind je antwoorden op de vragen die we het vaakst horen.' );
+check( 'auto description: aria-hidden paragraph left out', goede_hosting_seo_auto_from_html( $intro . '<p aria-hidden="true">Deze tekst is alleen voor de vorm en wordt niet voorgelezen.</p>' ), 'Hieronder vind je antwoorden op de vragen die we het vaakst horen.' );
+check( 'auto description: class with "hidden" in its name still counts', goede_hosting_seo_auto_from_html( '<p class="is-hidden-mobile">Deze alinea is gewoon zichtbaar op een computer.</p>' ), 'Deze alinea is gewoon zichtbaar op een computer.' );
+check( 'auto description: excerpt goes first', goede_hosting_seo_auto_from_html( $intro, 'Eigen samenvatting.' ), 'Eigen samenvatting.' );
 
 echo "\n$passed passed, $failed failed\n";
 exit( $failed ? 1 : 0 );

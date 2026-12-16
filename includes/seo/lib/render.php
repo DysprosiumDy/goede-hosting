@@ -39,10 +39,14 @@ function goede_hosting_seo_auto_from_html( $html, $excerpt = '' ) {
 		return goede_hosting_seo_trim( $excerpt );
 	}
 	$html = (string) preg_replace( '#<(nav|form|script|style|figure|header|h[1-6])\b[^>]*>.*?</\1>#is', ' ', $html );
-	preg_match_all( '#<p\b[^>]*>(.*?)</p>#is', $html, $m );
+	preg_match_all( '#<p\b([^>]*)>(.*?)</p>#is', $html, $m, PREG_SET_ORDER );
 	$text = '';
-	foreach ( $m[1] as $paragraph ) {
-		$paragraph = trim( wp_strip_all_tags( strip_shortcodes( $paragraph ) ) );
+	foreach ( $m as $match ) {
+		if ( preg_match( '#(^|\s)hidden(\s|=|$)|aria-hidden\s*=\s*["\']?true#i', $match[1] ) ) {
+			// Not shown to visitors (a search's "no results" text, a status message): not a description.
+			continue;
+		}
+		$paragraph = trim( wp_strip_all_tags( strip_shortcodes( $match[2] ) ) );
 		if ( mb_strlen( $paragraph ) < 30 ) {
 			// Too short to describe a page (labels, notes, button texts).
 			continue;

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.11 (2026-12-16)
+- **Automatic description skips hidden text.** A paragraph marked `hidden` or `aria-hidden="true"` (such as a search block's "no results" text) is no longer used for a page's automatic meta description. Found on a site whose FAQ page description ended in "Geen vragen gevonden."; the automatic descriptions of all pages are worked out again after the update (`GOEDE_HOSTING_SEO_AUTO_VERSION` 4), on the first visit of each page, in the background.
+
 ## 1.2.10 (2026-12-11)
 - **Old sitemap addresses redirect to the sitemap.** `/sitemap_index.xml` (the address of Yoast SEO and Rank Math, which Google knows after a site moves to this plugin) and `/sitemap.xml` now redirect with a 301 to WordPress' own `/wp-sitemap.xml`, instead of giving 404. Only when the address would otherwise give 404 and no other SEO plugin is active; a redirect set in Doorverwijzingen goes first. The redirect isn't written to the 404 log.
 

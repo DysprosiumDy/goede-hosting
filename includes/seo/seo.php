@@ -41,7 +41,7 @@ defined( 'ABSPATH' ) || exit;
 const GOEDE_HOSTING_SEO_OPTION = 'goede_hosting_seo';
 
 /** Version of the automatic description; raise it to recompute every stored one. */
-const GOEDE_HOSTING_SEO_AUTO_VERSION = '3';
+const GOEDE_HOSTING_SEO_AUTO_VERSION = '4';
 
 /**
  * Default settings: these alone already give a good result.
