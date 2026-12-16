@@ -85,7 +85,7 @@ tab the **redirects** and the noindex of categories and tags. In the SEO-overzic
 capability (`goede_hosting_seo_advanced_capability`, default `manage_options`), as in the editor panel, and a row is
 only saved when the user may edit that post. Everything else stays for administrators: Modules, the forms' recipients,
 notifications and webhooks, Inzendingen and its settings, Doorverwijzingen, Search Console, the SEO-alarm, the importer
-and exporter, and plugin updates.
+and exporter, importing SEO change files, and plugin updates.
 
 ## SEO (`seo`)
 Works the moment it is on, without configuration. Stays silent (nothing in `<head>`, no sitemap changes) when another SEO
@@ -113,7 +113,7 @@ Only the read-only scope is asked for, and requests only go to fixed Google addr
 **Automatic vs own values.** An empty field is automatic and follows the content and the defaults; only what someone
 changed is stored (settings: only what differs from the defaults, so better defaults or a preset reach the site later).
 Everywhere a value is shown with a label: *Automatisch*, *Zelf ingevuld*, *Geïmporteerd (Yoast / Rank Math)*, *Uit
-inhoudspakket*, *Automatische tekst* (a copied automatic description; *Verouderd* once the content changed), with
+inhoudspakket*, *Uit SEO-wijzigingen*, *Automatische tekst* (a copied automatic description; *Verouderd* once the content changed), with
 "Terug naar automatisch". Per post the origin of non-typed values is in `_gh_seo_src`. Automatic values:
 - organisation type (LocalBusiness with an address, else Organization), country (postal code, else the site language),
   profiles (social links in the header and footer), X account (from an x.com / twitter.com profile);
@@ -219,6 +219,16 @@ inhoudspakket*, *Automatische tekst* (a copied automatic description; *Verouderd
   keyphrases, noindex/nofollow, canonical, social title/description/image, page type, categories and tags, and
   redirects (Yoast Premium, Rank Math). Fills only empty fields unless "Bestaande overschrijven" is ticked; the other
   plugin's data stays.
+- **Wijzigingen importeren** (tab in SEO-overzicht, administrators only; `changes.php`, `changes-admin.php`): applies
+  an SEO change file from the analysis tools (`seo.py changes` in goede-hosting-tools; format in its
+  `docs/seo-changes.md`): SEO title, description and noindex, alt texts in the media library, redirects, an exact text
+  replacement in a page, a page's whole content and new pages (draft by default), plus tasks done by hand. Every change
+  carries the value it expects (`old`, or for page content the sha1 of the exported content); the preview shows per
+  change *Klaar*, *Al gedaan*, *Gewijzigd* (applied only when ticked), *Kan niet* or *Taak*. A text replacement must
+  match exactly once and may not change the page's blocks. Pages are found by path and images by file path, so a file
+  also works on a copy of the site (after confirming the other address). Every import is logged with the previous
+  values (option `goede_hosting_seo_changes_log`, last 20) and can be undone per change; content changes also leave a
+  WordPress revision. Fields set this way are marked *Uit SEO-wijzigingen*.
 - **Go-live checklist** at the top of Goede Hosting > SEO: search engines allowed, permalinks, Search Console code,
   home page description, social image, site icon, privacy page, company details for the schema; links to fix each,
   and to submit the sitemap in Search Console and Bing.

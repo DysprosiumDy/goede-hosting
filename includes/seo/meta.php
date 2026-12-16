@@ -40,8 +40,8 @@ function goede_hosting_seo_post_fields() {
 
 /**
  * Where the values of a post came from, for the fields that were not typed by a
- * user: key => "import:yoast", "import:rankmath", "pakket" or "auto:<hash>" (a
- * copied automatic text). A field without a marker and with a value is the
+ * user: key => "import:yoast", "import:rankmath", "pakket", "wijzigingen" (an SEO
+ * change file) or "auto:<hash>" (a copied automatic text). A field without a marker and with a value is the
  * user's own; an empty field is automatic.
  *
  * @param int    $id   Object ID.
@@ -296,7 +296,7 @@ function goede_hosting_seo_sanitizer( $key ) {
 				$data = json_decode( (string) $value, true );
 				$out  = array();
 				foreach ( is_array( $data ) ? $data : array() as $key => $source ) {
-					if ( is_string( $key ) && 0 === strpos( $key, '_gh_seo_' ) && preg_match( '/^(import:(yoast|rankmath)|pakket|auto:[a-f0-9]{8})$/', (string) $source ) ) {
+					if ( is_string( $key ) && 0 === strpos( $key, '_gh_seo_' ) && preg_match( '/^(import:(yoast|rankmath)|pakket|wijzigingen|auto:[a-f0-9]{8})$/', (string) $source ) ) {
 						$out[ $key ] = (string) $source;
 					}
 				}

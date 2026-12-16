@@ -20,6 +20,7 @@
  *  - sitemap.php         tunes the XML sitemap of WordPress itself
  *  - files.php           robots.txt additions and /llms.txt
  *  - settings.php, overview.php, import.php, alerts.php   admin screens
+ *  - changes.php, changes-admin.php   importing an SEO change file (overview tab)
  *
  *  Sub-modules (each can be switched off in Goede Hosting > Modules):
  *  - seo-schema     schema/      JSON-LD graph and breadcrumbs
@@ -224,4 +225,6 @@ if ( is_admin() ) {
 	require_once __DIR__ . '/alerts.php';
 	require_once __DIR__ . '/overview.php';
 	require_once __DIR__ . '/import.php';
+	require_once __DIR__ . '/changes.php';
+	require_once __DIR__ . '/changes-admin.php';
 }

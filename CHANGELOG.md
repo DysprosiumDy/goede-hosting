@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 (not released yet)
+- **SEO-wijzigingen importeren** (new tab in SEO-overzicht, administrators only): applies an SEO change file from the analysis tools. Supported: SEO title, meta description and noindex per page, alt texts in the media library, redirects, an exact text replacement in a page, a page's whole content, and new pages (draft by default); tasks done by hand are listed. Nothing is overwritten blindly: every change says which value it expects, and the preview shows per change whether it is ready, already done, changed since the analysis (applied only when ticked) or impossible. A text replacement must occur exactly once and may not change the page's blocks. Every import is logged with the previous values and can be undone per change; page content also keeps a WordPress revision. A file made for another address (a local copy, a test site) needs a confirmation.
+- SEO fields set from a change file are marked *Uit SEO-wijzigingen* (source `wijzigingen`).
+- The SEO-overzicht tabs are built from one list.
+
 ## 1.2.11 (2026-12-16)
 - **Automatic description skips hidden text.** A paragraph marked `hidden` or `aria-hidden="true"` (such as a search block's "no results" text) is no longer used for a page's automatic meta description. Found on a site whose FAQ page description ended in "Geen vragen gevonden."; the automatic descriptions of all pages are worked out again after the update (`GOEDE_HOSTING_SEO_AUTO_VERSION` 4), on the first visit of each page, in the background.
 

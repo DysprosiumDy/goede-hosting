@@ -25,6 +25,7 @@ require dirname( __DIR__, 2 ) . '/includes/parsers.php';
 require dirname( __DIR__, 2 ) . '/includes/company.php';
 require $seo . 'import.php';
 require $seo . 'redirects/admin.php';
+require $seo . 'changes.php';
 require dirname( __DIR__, 2 ) . '/includes/contact-form/client-ip.php';
 require $seo . 'search-console/api.php';
 require $seo . 'settings.php';
@@ -254,6 +255,67 @@ check( 'auto description: hidden paragraph left out', goede_hosting_seo_auto_fro
 check( 'auto description: aria-hidden paragraph left out', goede_hosting_seo_auto_from_html( $intro . '<p aria-hidden="true">Deze tekst is alleen voor de vorm en wordt niet voorgelezen.</p>' ), 'Hieronder vind je antwoorden op de vragen die we het vaakst horen.' );
 check( 'auto description: class with "hidden" in its name still counts', goede_hosting_seo_auto_from_html( '<p class="is-hidden-mobile">Deze alinea is gewoon zichtbaar op een computer.</p>' ), 'Deze alinea is gewoon zichtbaar op een computer.' );
 check( 'auto description: excerpt goes first', goede_hosting_seo_auto_from_html( $intro, 'Eigen samenvatting.' ), 'Eigen samenvatting.' );
+
+// --- SEO change file ------------------------------------------------------------------------
+$file = goede_hosting_seo_changes_parse( json_encode( array(
+	'format'  => 'goede-hosting-seo-changes',
+	'version' => 1,
+	'site'    => 'https://www.chiropro.nl/',
+	'title'   => 'Fase 1',
+	'media'   => array( 'a.jpg' => str_repeat( 'a', 40 ), 'b.jpg' => 'geen-sha1' ),
+	'changes' => array(
+		array( 'id' => 't1', 'type' => 'seo_title', 'page' => 'https://chiropro.nl/baby-kind/?x=1', 'old' => ' Oud ', 'new' => 'Nieuw' ),
+		array( 'id' => 'n1', 'type' => 'noindex', 'page' => '/bedankt/', 'new' => true ),
+		array( 'id' => 'r1', 'type' => 'redirect', 'from' => '/oud/', 'to' => 'nieuw/', 'code' => 404 ),
+		array( 'id' => 'r2', 'type' => 'redirect', 'from' => '/', 'to' => '/x/' ),
+		array( 'id' => 'p1', 'type' => 'new_page', 'path' => '/klachten/scoliose', 'title' => 'Scoliose', 'content' => 'x', 'seo' => array( 'title' => 'S' ) ),
+		array( 'id' => 'c1', 'type' => 'content', 'page' => '/', 'old_sha1' => 'abc', 'new' => 'x' ),
+		array( 'id' => 'x1', 'type' => 'verwijderen', 'page' => '/' ),
+		array( 'id' => 't1', 'type' => 'task', 'title' => 'Twee keer' ),
+		array( 'type' => 'alt', 'image' => '/wp-content/uploads/a.jpg' ),
+	),
+) ) );
+check( 'changes: file read', is_array( $file ) ? count( $file['changes'] ) : $file, 9 );
+check( 'changes: only valid sha1s in the media list', $file['media'], array( 'a.jpg' => str_repeat( 'a', 40 ) ) );
+check( 'changes: page from a full URL, without query', $file['changes'][0]['page'], '/baby-kind/' );
+check( 'changes: old and new trimmed', array( $file['changes'][0]['old'], $file['changes'][0]['new'], $file['changes'][0]['has_old'] ), array( 'Oud', 'Nieuw', true ) );
+check( 'changes: noindex without old', array( $file['changes'][1]['new'], $file['changes'][1]['has_old'] ), array( true, false ) );
+check( 'changes: redirect target made a path, unknown code becomes 301', array( $file['changes'][2]['to'], $file['changes'][2]['code'] ), array( '/nieuw/', 301 ) );
+check( 'changes: no redirect from the front page', isset( $file['changes'][3]['error'] ), true );
+check( 'changes: new page path gets a slash, draft by default', array( $file['changes'][4]['path'], $file['changes'][4]['post_status'], $file['changes'][4]['seo']['title'] ), array( '/klachten/scoliose/', 'draft', 'S' ) );
+check( 'changes: old_sha1 must be a sha1', isset( $file['changes'][5]['error'] ), true );
+check( 'changes: unknown type refused', isset( $file['changes'][6]['error'] ), true );
+check( 'changes: an id used twice refused', isset( $file['changes'][7]['error'] ), true );
+check( 'changes: a missing field refused, missing id numbered', array( $file['changes'][8]['id'], isset( $file['changes'][8]['error'] ) ), array( 'wijziging-9', true ) );
+check( 'changes: not a change file', is_wp_error( goede_hosting_seo_changes_parse( '{"format":"iets anders"}' ) ), true );
+check( 'changes: newer version refused', is_wp_error( goede_hosting_seo_changes_parse( '{"format":"goede-hosting-seo-changes","version":2,"changes":[{}]}' ) ), true );
+
+$field = array( 'has_old' => true, 'old' => 'Oud', 'new' => 'Nieuw' );
+check( 'field status: old value still there', goede_hosting_seo_changes_field_status( 'Oud', $field ), 'ready' );
+check( 'field status: already the new value', goede_hosting_seo_changes_field_status( ' Nieuw', $field ), 'done' );
+check( 'field status: changed since', goede_hosting_seo_changes_field_status( 'Iets anders', $field ), 'conflict' );
+check( 'field status: no old means the field must be empty', goede_hosting_seo_changes_field_status( '', array( 'has_old' => false, 'old' => '', 'new' => 'X' ) ), 'ready' );
+check( 'field status: no old and filled in', goede_hosting_seo_changes_field_status( 'Eigen', array( 'has_old' => false, 'old' => '', 'new' => 'X' ) ), 'conflict' );
+check( 'field status: noindex stored as "1"', goede_hosting_seo_changes_field_status( '1', array( 'has_old' => false, 'old' => false, 'new' => true ) ), 'done' );
+
+$page = "<!-- wp:heading {\"level\":1} -->\n<h1>Chiropractor in Lent</h1>\n<!-- /wp:heading -->\n<!-- wp:paragraph -->\n<p>Lees <a href=\"/x/\">hier</a> meer. Hier ook.</p>\n<!-- /wp:paragraph -->";
+check( 'replace: once, ready', goede_hosting_seo_changes_replace_status( $page, 'Chiropractor in Lent', 'Chiropractor in Nijmegen-Lent' ), array( 'ready', '' ) );
+check( 'replace: done when the new text is there', goede_hosting_seo_changes_replace_status( str_replace( 'in Lent', 'in Nijmegen-Lent', $page ), 'Chiropractor in Lent', 'Chiropractor in Nijmegen-Lent' )[0], 'done' );
+check( 'replace: new text containing the old one counts as done', goede_hosting_seo_changes_replace_status( str_replace( 'Lent<', 'Lent en Nijmegen<', $page ), 'in Lent', 'in Lent en Nijmegen' )[0], 'done' );
+check( 'replace: not found', goede_hosting_seo_changes_replace_status( $page, 'Bestaat niet', 'X' )[0], 'blocked' );
+check( 'replace: more than once', goede_hosting_seo_changes_replace_status( $page, 'ier', 'X' )[0], 'blocked' );
+check( 'replace: replaced', goede_hosting_seo_changes_replace( $page, '>hier</a>', '>meer over nekklachten</a>' ), str_replace( '>hier</a>', '>meer over nekklachten</a>', $page ) );
+check( 'replace: may not touch the blocks', is_wp_error( goede_hosting_seo_changes_replace( $page, '<!-- /wp:heading -->', '' ) ), true );
+check( 'replace: may not add a block', is_wp_error( goede_hosting_seo_changes_replace( $page, '<p>Lees', '<!-- wp:paragraph --><p>Lees' ) ), true );
+check( 'block names', goede_hosting_seo_changes_block_names( $page . '<!-- wp:chiropro/hero {"a":1} /-->' ), array( 'heading', 'paragraph', 'chiropro/hero' ) );
+
+$map = array( 'a.jpg' => array( 'id' => 12, 'url' => 'https://example.org/wp-content/uploads/a.jpg' ) );
+check( 'tokens: id in attributes, URL in markup', goede_hosting_seo_changes_tokens( '<!-- wp:image {"id":"{{media-id:a.jpg}}"} --><img src="{{media:a.jpg}}" class="wp-image-{{media-id:a.jpg}}"/>', $map ), '<!-- wp:image {"id":12} --><img src="https://example.org/wp-content/uploads/a.jpg" class="wp-image-12"/>' );
+check( 'tokens: files used', goede_hosting_seo_changes_token_files( '{{media:a.jpg}} "{{media-id:a.jpg}}" {{media:b.png}}' ), array( 'a.jpg', 'b.png' ) );
+check( 'image: size variant to the original', goede_hosting_seo_changes_original_image( '/wp-content/uploads/2026/11/team-300x200.jpg' ), '/wp-content/uploads/2026/11/team.jpg' );
+check( 'image: scaled to the original', goede_hosting_seo_changes_original_image( '/wp-content/uploads/foto-scaled.JPG' ), '/wp-content/uploads/foto.JPG' );
+check( 'parent path', array( goede_hosting_seo_changes_parent_path( '/a/b/' ), goede_hosting_seo_changes_parent_path( '/a/' ) ), array( '/a/', '/' ) );
+check( 'host: www and case ignored', goede_hosting_seo_changes_host( 'https://WWW.Chiropro.nl/' ), goede_hosting_seo_changes_host( 'https://chiropro.nl' ) );
 
 echo "\n$passed passed, $failed failed\n";
 exit( $failed ? 1 : 0 );

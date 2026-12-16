@@ -9,7 +9,8 @@
  * noindex editable in bulk, plus what still needs work per page (no keyphrase,
  * automatic description, too long, little text, images without alt text, no
  * page linking to it). Filters per content type and per problem. Second tab:
- * import from Yoast SEO and Rank Math (import.php).
+ * import from Yoast SEO and Rank Math (import.php); third tab (administrators):
+ * import an SEO change file (changes-admin.php).
  *
  * @package GoedeHosting
  */
@@ -171,9 +172,25 @@ function goede_hosting_seo_overview_page() {
 	echo '<div class="wrap"><h1>' . esc_html__( 'SEO-overzicht', 'goede-hosting' ) . '</h1>';
 	goede_hosting_seo_flash_render( 'overview' );
 	$base = admin_url( 'admin.php?page=goede-hosting-seo-overview' );
-	echo '<nav class="nav-tab-wrapper"><a class="nav-tab' . ( 'import' !== $tab ? ' nav-tab-active' : '' ) . '" href="' . esc_url( $base ) . '">' . esc_html__( 'Pagina\'s', 'goede-hosting' ) . '</a><a class="nav-tab' . ( 'import' === $tab ? ' nav-tab-active' : '' ) . '" href="' . esc_url( add_query_arg( 'tab', 'import', $base ) ) . '">' . esc_html__( 'Importeren uit Yoast of Rank Math', 'goede-hosting' ) . '</a></nav>';
-	if ( 'import' === $tab ) {
-		goede_hosting_seo_import_tab();
+	$tabs = array(
+		'overview' => __( 'Pagina\'s', 'goede-hosting' ),
+		'import'   => __( 'Importeren uit Yoast of Rank Math', 'goede-hosting' ),
+	);
+	if ( function_exists( 'goede_hosting_seo_changes_allowed' ) && goede_hosting_seo_changes_allowed() ) {
+		$tabs['changes'] = __( 'Wijzigingen importeren', 'goede-hosting' );
+	}
+	$tab = isset( $tabs[ $tab ] ) ? $tab : 'overview';
+	echo '<nav class="nav-tab-wrapper">';
+	foreach ( $tabs as $key => $label ) {
+		echo '<a class="nav-tab' . ( $key === $tab ? ' nav-tab-active' : '' ) . '" href="' . esc_url( 'overview' === $key ? $base : add_query_arg( 'tab', $key, $base ) ) . '">' . esc_html( $label ) . '</a>';
+	}
+	echo '</nav>';
+	if ( 'import' === $tab || 'changes' === $tab ) {
+		if ( 'import' === $tab ) {
+			goede_hosting_seo_import_tab();
+		} else {
+			goede_hosting_seo_changes_tab();
+		}
 		echo '</div>';
 		return;
 	}
@@ -370,6 +387,8 @@ function goede_hosting_seo_field_badge( $post_id, $key ) {
 		list( $text, $color ) = array( sprintf( __( 'Geïmporteerd (%s)', 'goede-hosting' ), 'import:yoast' === $source ? 'Yoast' : 'Rank Math' ), '#6b3fa0' );
 	} elseif ( 'pakket' === $source ) {
 		list( $text, $color ) = array( __( 'Uit inhoudspakket', 'goede-hosting' ), '#6b3fa0' );
+	} elseif ( 'wijzigingen' === $source ) {
+		list( $text, $color ) = array( __( 'Uit SEO-wijzigingen', 'goede-hosting' ), '#6b3fa0' );
 	} elseif ( 0 === strpos( $source, 'auto:' ) ) {
 		list( $text, $color ) = array( __( 'Automatische tekst overgenomen', 'goede-hosting' ), '#50575e' );
 	} else {
