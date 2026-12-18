@@ -59,8 +59,8 @@ function goede_hosting_seo_changes_handle_upload() {
 		$file = goede_hosting_seo_changes_parse( (string) file_get_contents( $tmp ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- uploaded temp file.
 		if ( is_wp_error( $file ) ) {
 			goede_hosting_seo_flash( 'overview', $file->get_error_message(), 'error' );
-		} else {
-			set_transient( goede_hosting_seo_changes_key(), $file, HOUR_IN_SECONDS );
+		} elseif ( ! set_transient( goede_hosting_seo_changes_key(), $file, 3 * HOUR_IN_SECONDS ) ) {
+				goede_hosting_seo_flash( 'overview', __( 'Het bestand kon niet worden bewaard voor de voorvertoning (te groot voor de cache van deze site?).', 'goede-hosting' ), 'error' );
 		}
 	}
 	wp_safe_redirect( goede_hosting_seo_changes_url() );
@@ -77,6 +77,9 @@ function goede_hosting_seo_changes_handle_apply() {
 	$file = get_transient( goede_hosting_seo_changes_key() );
 	if ( isset( $_POST['cancel'] ) || ! is_array( $file ) ) {
 		delete_transient( goede_hosting_seo_changes_key() );
+		if ( ! isset( $_POST['cancel'] ) ) {
+			goede_hosting_seo_flash( 'overview', __( 'De voorvertoning is verlopen (na drie uur). Kies het bestand opnieuw; er is niets toegepast.', 'goede-hosting' ), 'error' );
+		}
 		wp_safe_redirect( goede_hosting_seo_changes_url() );
 		exit;
 	}
@@ -87,8 +90,14 @@ function goede_hosting_seo_changes_handle_apply() {
 		exit;
 	}
 	$chosen = array_map( 'strval', (array) wp_unslash( $_POST['apply'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the file.
+	$seen   = array_map( 'strval', (array) wp_unslash( $_POST['seen'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with status names.
 	// phpcs:enable
-	$result = goede_hosting_seo_changes_apply( $file, $chosen );
+	$result = goede_hosting_seo_changes_apply( $file, $chosen, $seen );
+	if ( is_wp_error( $result ) ) {
+		goede_hosting_seo_flash( 'overview', $result->get_error_message(), 'error' );
+		wp_safe_redirect( goede_hosting_seo_changes_url() );
+		exit;
+	}
 	delete_transient( goede_hosting_seo_changes_key() );
 	set_transient( goede_hosting_seo_changes_key() . '_result', $result, HOUR_IN_SECONDS );
 	wp_safe_redirect( goede_hosting_seo_changes_url( array( 'result' => 1 ) ) );
@@ -104,8 +113,9 @@ function goede_hosting_seo_changes_handle_undo() {
 	// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in goede_hosting_seo_admin_guard().
 	$log_id = sanitize_text_field( wp_unslash( $_POST['log'] ?? '' ) );
 	$chosen = array_map( 'strval', (array) wp_unslash( $_POST['undo'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the log.
+	$seen   = array_map( 'strval', (array) wp_unslash( $_POST['seen'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with status names.
 	// phpcs:enable
-	$result = goede_hosting_seo_changes_undo( $log_id, $chosen );
+	$result = goede_hosting_seo_changes_undo( $log_id, $chosen, $seen );
 	if ( is_wp_error( $result ) ) {
 		goede_hosting_seo_flash( 'overview', $result->get_error_message(), 'error' );
 	} else {
@@ -114,9 +124,9 @@ function goede_hosting_seo_changes_handle_undo() {
 			_n( '%d wijziging teruggedraaid.', '%d wijzigingen teruggedraaid.', count( $result['undone'] ), 'goede-hosting' ),
 			count( $result['undone'] )
 		);
-		if ( $result['skipped'] ) {
-			/* translators: %d: number of changes. */
-			$message .= ' ' . sprintf( _n( '%d overgeslagen (sindsdien gewijzigd of niet gevonden).', '%d overgeslagen (sindsdien gewijzigd of niet gevonden).', count( $result['skipped'] ), 'goede-hosting' ), count( $result['skipped'] ) );
+		foreach ( $result['skipped'] as $id => $why ) {
+			/* translators: 1: change id, 2: why it was not undone. */
+			$message .= ' ' . sprintf( __( 'Niet teruggedraaid: %1$s (%2$s)', 'goede-hosting' ), $id, $why );
 		}
 		goede_hosting_seo_flash( 'overview', $message, $result['skipped'] ? 'warning' : 'success' );
 	}
@@ -184,7 +194,7 @@ function goede_hosting_seo_changes_cells( $change ) {
 		case 'replace':
 			return array( '<code style="white-space:pre-wrap">' . goede_hosting_seo_changes_show( goede_hosting_seo_changes_readable( $change['old'] ) ) . '</code>', '<code style="white-space:pre-wrap">' . goede_hosting_seo_changes_show( goede_hosting_seo_changes_readable( $change['new'] ) ) . '</code>' );
 		case 'content':
-			$words = str_word_count( wp_strip_all_tags( $change['new'] ) );
+			$words = goede_hosting_seo_word_count( $change['new'] );
 			/* translators: %d: number of words. */
 			return array( esc_html__( 'Huidige inhoud', 'goede-hosting' ), esc_html( sprintf( __( 'Nieuwe inhoud (%d woorden)', 'goede-hosting' ), $words ) ) . '<details><summary>' . esc_html__( 'Tekst', 'goede-hosting' ) . '</summary>' . goede_hosting_seo_changes_show( wp_strip_all_tags( $change['new'] ), 2000 ) . '</details>' );
 		case 'new_page':
@@ -282,6 +292,7 @@ function goede_hosting_seo_changes_render_preview( $file ) {
 			echo '<input type="checkbox" name="apply[]" value="' . $id . '" checked aria-label="' . esc_attr__( 'Toepassen', 'goede-hosting' ) . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 		} elseif ( 'conflict' === $change['status'] ) {
 			echo '<input type="checkbox" name="apply[]" value="' . $id . '" aria-label="' . esc_attr__( 'Toepassen', 'goede-hosting' ) . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+			echo '<input type="hidden" name="seen[' . $id . ']" value="conflict">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 		}
 		echo '</th><td>' . esc_html( $types[ $change['type'] ] ?? $change['type'] );
 		if ( '' !== $change['note'] ) {
@@ -305,7 +316,7 @@ function goede_hosting_seo_changes_render_preview( $file ) {
 		}
 		echo '</ul>';
 	}
-	echo '<p class="description">' . esc_html__( 'Pagina-inhoud: WordPress bewaart de vorige versie als revisie. Nieuwe pagina\'s worden als concept aangemaakt, tenzij het bestand anders zegt.', 'goede-hosting' ) . '</p>';
+	echo '<p class="description">' . esc_html__( 'Pagina-inhoud: de versie van vóór de import blijft bewaard als revisie (als revisies aan staan); terugdraaien kan via Eerdere imports. Nieuwe pagina\'s worden als concept aangemaakt, tenzij het bestand anders zegt.', 'goede-hosting' ) . '</p>';
 	echo '<p>';
 	submit_button( __( 'Aangevinkte wijzigingen toepassen', 'goede-hosting' ), 'primary', 'submit', false );
 	echo ' ';
@@ -346,8 +357,10 @@ function goede_hosting_seo_changes_render_result() {
 	echo '<div class="notice notice-' . esc_attr( $type ) . '"><p>';
 	/* translators: %d: number of changes. */
 	echo esc_html( sprintf( _n( '%d wijziging toegepast.', '%d wijzigingen toegepast.', $applied, 'goede-hosting' ), $applied ) );
-	foreach ( array_merge( $result['skipped'], $result['failed'] ) as $id => $why ) {
-		echo '<br>' . esc_html( $id . ': ' . $why );
+	foreach ( array( $result['skipped'], $result['failed'] ) as $list ) {
+		foreach ( $list as $id => $why ) {
+			echo '<br>' . esc_html( $id . ': ' . $why );
+		}
 	}
 	echo '</p></div>';
 }
@@ -409,6 +422,7 @@ function goede_hosting_seo_changes_render_undo( $log_id ) {
 			echo '<input type="checkbox" name="undo[]" value="' . $id . '" checked>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 		} elseif ( 'conflict' === $item['status'] ) {
 			echo '<input type="checkbox" name="undo[]" value="' . $id . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+			echo '<input type="hidden" name="seen[' . $id . ']" value="conflict">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 		}
 		$label = 'done' === $item['status'] ? array( __( 'Teruggedraaid', 'goede-hosting' ), '#50575e' ) : $labels[ $item['status'] ];
 		echo '</th><td>' . esc_html( $types[ $item['type'] ] ?? $item['type'] ) . '</td><td>' . esc_html( $item['label'] ) . '</td><td><strong style="color:' . esc_attr( $label[1] ) . '">' . esc_html( 'ready' === $item['status'] ? __( 'Kan terug', 'goede-hosting' ) : $label[0] ) . '</strong>';

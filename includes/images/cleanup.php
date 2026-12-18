@@ -3,7 +3,9 @@
  * Afbeeldingen: the parts that always run, also while the module is off.
  *
  * - A deleted image takes its WebP copies with it (copies made while the module was on would otherwise stay on
- *   disk after the module was switched off).
+ *   disk after the module was switched off), and so does an image changed while the module is off (its copies
+ *   would show the old picture once the module is on again).
+ * - Uninstalling the plugin removes all copies (uninstall.php).
  * - Uploads can't take the name of a WebP copy: "foto.jpg.webp" becomes "foto-jpg.webp", so an upload never
  *   collides with (or is overwritten as) the copy of another image.
  *
@@ -14,8 +16,11 @@ defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/lib.php';
 
-/** Post meta with an image's record: v, q (quality), files (name => array( bytes before, bytes after, mtime )), old, error, busy. */
+/** Post meta with an image's record: v, q (quality), files (name => array( bytes before, bytes after, mtime )), old, error, busy, tries. */
 const GOEDE_HOSTING_IMAGES_META = '_goede_hosting_webp';
+
+/** Option with the IDs of images waiting for conversion by WP-Cron (not autoloaded). */
+const GOEDE_HOSTING_IMAGES_QUEUE = 'goede_hosting_images_queue';
 
 /**
  * The record of an image (empty array when it has none).
@@ -80,13 +85,62 @@ function goede_hosting_images_on_delete( $id ) {
 add_action( 'delete_attachment', 'goede_hosting_images_on_delete' );
 
 /**
+ * An image changed while the module is off (edited, regenerated, replaced): its copies would be outdated, so they
+ * go. With the module on, the module queues a new conversion instead.
+ *
+ * @param array $data The image's metadata.
+ * @param int   $id   Attachment ID.
+ * @return array The metadata, unchanged.
+ */
+function goede_hosting_images_on_change( $data, $id ) {
+	if ( ! function_exists( 'goede_hosting_images_convert' ) && goede_hosting_images_record( $id ) ) {
+		goede_hosting_images_delete_copies( $id );
+	}
+	return $data;
+}
+add_filter( 'wp_update_attachment_metadata', 'goede_hosting_images_on_change', 20, 2 );
+
+/**
+ * The media item that owns a file in the uploads folder (an upload of that exact name), or 0.
+ *
+ * @param string $path Path of the file.
+ * @return int Attachment ID.
+ */
+function goede_hosting_images_file_owner( $path ) {
+	global $wpdb;
+	$base = realpath( wp_get_upload_dir()['basedir'] );
+	$base = $base ? trailingslashit( wp_normalize_path( $base ) ) : '';
+	$path = wp_normalize_path( (string) $path );
+	if ( '' === $base || 0 !== strpos( $path, $base ) ) {
+		return 0;
+	}
+	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_wp_attached_file' AND meta_value = %s LIMIT 1", substr( $path, strlen( $base ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one lookup per new copy.
+}
+
+/**
+ * Removes every WebP copy, record and setting of the module (uninstall.php).
+ */
+function goede_hosting_images_uninstall() {
+	global $wpdb;
+	do {
+		$ids = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s LIMIT 200", GOEDE_HOSTING_IMAGES_META ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- uninstall.
+		foreach ( $ids as $id ) {
+			goede_hosting_images_delete_copies( $id );
+		}
+	} while ( $ids );
+	delete_option( 'goede_hosting_images' );
+	delete_option( GOEDE_HOSTING_IMAGES_QUEUE );
+	goede_hosting_images_deactivate();
+}
+
+/**
  * An uploaded file may not end in ".jpg.webp" (or .jpeg/.png/.gif .webp): that is the name of a WebP copy.
  *
  * @param string $name File name.
  * @return string
  */
 function goede_hosting_images_upload_name( $name ) {
-	return (string) preg_replace( '/\.(jpe?g|png|gif)(\.webp)$/i', '-$1$2', (string) $name );
+	return (string) preg_replace( '/\.(jpe?g|jpe|png|gif)(\.webp)$/i', '-$1$2', (string) $name );
 }
 add_filter( 'sanitize_file_name', 'goede_hosting_images_upload_name', 20 );
 
@@ -95,5 +149,6 @@ add_filter( 'sanitize_file_name', 'goede_hosting_images_upload_name', 20 );
  */
 function goede_hosting_images_deactivate() {
 	wp_unschedule_hook( 'goede_hosting_images_convert_later' );
+	wp_unschedule_hook( 'goede_hosting_images_drain' );
 }
 add_action( 'goede_hosting_deactivate', 'goede_hosting_images_deactivate' );

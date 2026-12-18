@@ -1,5 +1,5 @@
 /**
- * Goede Hosting > Afbeeldingen: runs the batches (make, retry or remove WebP copies) until nothing is left,
+ * Goede Hosting > Afbeeldingen: runs the batches (make, retry, redo or remove WebP copies) until nothing is left,
  * with a pause between batches so the server stays responsive. Reloads the page for the new numbers when
  * everything went well; when something failed, the messages stay on screen.
  */
@@ -10,12 +10,20 @@
 	const pause = () => new Promise( ( resolve ) => setTimeout( resolve, 1000 ) );
 	let errors = 0;
 	let tried = [];
+	let after = 0;
 
 	function run( action ) {
+		const data = { action };
+		if ( 'retry' === action ) {
+			data.skip = tried; // A retry tries each image once per run, also when it fails again.
+		}
+		if ( 'redo' === action ) {
+			data.after = after;
+		}
 		return wp.apiFetch( {
 			path: '/goede-hosting/v1/images/batch',
 			method: 'POST',
-			data: { action, skip: tried },
+			data,
 		} ).then( ( result ) => {
 			( result.errors || [] ).forEach( ( message ) => {
 				const line = document.createElement( 'div' );
@@ -24,8 +32,8 @@
 				progress.after( line );
 				errors++;
 			} );
-			// A retry tries each image once per run, also when it fails again.
 			tried = tried.concat( result.ids || [] );
+			after = result.last || after;
 			if ( result.left > 0 && result.handled > 0 ) {
 				progress.textContent = ( text.busy || '' ).replace( '%d', result.left );
 				return pause().then( () => run( action ) );
@@ -42,15 +50,17 @@
 	buttons.forEach( ( button ) => {
 		button.addEventListener( 'click', () => {
 			const action = button.getAttribute( 'data-gh-images' );
-			if ( 'remove' === action && ! window.confirm( text.confirmRemove ) ) {
+			const confirm = { remove: text.confirmRemove, redo: text.confirmRedo }[ action ];
+			if ( confirm && ! window.confirm( confirm ) ) {
 				return;
 			}
 			errors = 0;
 			tried = [];
+			after = 0;
 			buttons.forEach( ( b ) => ( b.disabled = true ) );
 			progress.textContent = ( text.busy || '' ).replace( '%d', '…' );
 			run( action ).catch( ( error ) => {
-				progress.textContent = ( text.failed || '' ) + ' ' + ( error && error.message ? error.message : '' );
+				progress.textContent = ( text.failed || '' ) + ' ' + ( error && error.message ? error.message : '' ) + ' ' + ( text.stuck || '' );
 				buttons.forEach( ( b ) => ( b.disabled = false ) );
 			} );
 		} );

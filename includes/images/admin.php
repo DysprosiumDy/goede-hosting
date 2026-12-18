@@ -70,6 +70,14 @@ function goede_hosting_images_page() {
 			number_format_i18n( $status['skipped'] )
 		);
 	}
+	if ( $status['other_q'] ) {
+		$rows[ __( 'Met een andere kwaliteit gemaakt', 'goede-hosting' ) ] = sprintf(
+			/* translators: 1: number of images, 2: the quality setting now. */
+			__( '%1$s (de instelling is nu %2$s; maak alles opnieuw om dat toe te passen)', 'goede-hosting' ),
+			number_format_i18n( $status['other_q'] ),
+			$settings['quality']
+		);
+	}
 	if ( $status['errors'] ) {
 		$rows[ __( 'Met een fout', 'goede-hosting' ) ] = number_format_i18n( $status['errors'] );
 	}
@@ -82,11 +90,12 @@ function goede_hosting_images_page() {
 	// The batches.
 	echo '<h2>' . esc_html__( 'Bestaande afbeeldingen', 'goede-hosting' ) . '</h2>';
 	echo '<p>' . esc_html( $settings['auto'] ? __( 'Nieuwe uploads krijgen hun kopieën vanzelf, binnen een paar minuten na het uploaden.', 'goede-hosting' ) : __( 'Nieuwe uploads krijgen nu geen kopie (zie Instellingen).', 'goede-hosting' ) ) . ' ';
-	echo esc_html__( 'De knop maakt kopieën van de afbeeldingen die nog geen kopie hebben, in kleine porties, zodat de server niet zwaar belast wordt. Laat deze pagina open tot het klaar is.', 'goede-hosting' ) . '</p>';
+	echo esc_html__( 'De eerste knop maakt kopieën van de afbeeldingen die nog geen kopie hebben, in kleine porties, zodat de server niet zwaar belast wordt. Alles opnieuw maken doet dat voor alle afbeeldingen, bijvoorbeeld na een andere kwaliteit of na een verhuizing waarbij de WebP-bestanden niet zijn meegekomen. Laat deze pagina open tot het klaar is.', 'goede-hosting' ) . '</p>';
 	echo '<p><button type="button" class="button button-primary" data-gh-images="convert"' . disabled( ! goede_hosting_images_supported() || ! $status['todo'], true, false ) . '>' . esc_html__( 'Bestaande afbeeldingen lichter maken', 'goede-hosting' ) . '</button> ';
 	if ( $status['errors'] ) {
 		echo '<button type="button" class="button" data-gh-images="retry"' . disabled( ! goede_hosting_images_supported(), true, false ) . '>' . esc_html__( 'Mislukte afbeeldingen opnieuw proberen', 'goede-hosting' ) . '</button> ';
 	}
+	echo '<button type="button" class="button" data-gh-images="redo"' . disabled( ! goede_hosting_images_supported() || ! $status['done'], true, false ) . '>' . esc_html__( 'Alles opnieuw maken', 'goede-hosting' ) . '</button> ';
 	echo '<button type="button" class="button" data-gh-images="remove"' . disabled( ! $status['done'], true, false ) . '>' . esc_html__( 'Alle WebP-kopieën verwijderen', 'goede-hosting' ) . '</button></p>';
 	echo '<p id="gh-images-progress" aria-live="polite"></p>';
 
@@ -97,7 +106,7 @@ function goede_hosting_images_page() {
 	echo '<input type="hidden" name="action" value="gh_images_save"><table class="form-table" role="presentation"><tbody>';
 	echo '<tr><th scope="row"><label for="gh-images-quality">' . esc_html__( 'Kwaliteit', 'goede-hosting' ) . '</label></th><td>';
 	echo '<input type="number" id="gh-images-quality" name="quality" min="50" max="95" step="1" class="small-text" value="' . esc_attr( $settings['quality'] ) . '">';
-	echo '<p class="description">' . esc_html__( 'Van 50 tot 95; 80 is scherp en licht. Hoger geeft zwaardere bestanden. Geldt voor kopieën die vanaf nu gemaakt worden.', 'goede-hosting' ) . '</p></td></tr>';
+	echo '<p class="description">' . esc_html__( 'Van 50 tot 95; 80 is scherp en licht. Hoger geeft zwaardere bestanden. Geldt voor foto\'s (JPG); PNG-afbeeldingen (logo\'s, schermafbeeldingen) worden zonder kwaliteitsverlies omgezet. Een nieuwe kwaliteit geldt voor kopieën die vanaf nu gemaakt worden; met Alles opnieuw maken pas je hem op alle afbeeldingen toe.', 'goede-hosting' ) . '</p></td></tr>';
 	echo '<tr><th scope="row">' . esc_html__( 'Nieuwe uploads', 'goede-hosting' ) . '</th><td><label><input type="checkbox" name="auto" value="1"' . checked( $settings['auto'], true, false ) . '> ';
 	echo esc_html__( 'Nieuwe afbeeldingen meteen een WebP-kopie geven', 'goede-hosting' ) . '</label></td></tr>';
 	echo '</tbody></table>';
@@ -140,6 +149,8 @@ function goede_hosting_images_assets( $hook ) {
 		'window.goedeHostingImages = ' . wp_json_encode(
 			array(
 				'confirmRemove' => __( 'Alle WebP-kopieën verwijderen? De site toont dan weer de originelen. Je kunt ze later opnieuw maken.', 'goede-hosting' ),
+				'confirmRedo'   => __( 'Alle WebP-kopieën opnieuw maken met de huidige instellingen? Dit kan bij veel afbeeldingen een tijd duren; laat de pagina open.', 'goede-hosting' ),
+				'stuck'         => __( 'Probeer het opnieuw. Een afbeelding die vastliep, staat na tien minuten bij de mislukte afbeeldingen.', 'goede-hosting' ),
 				/* translators: %d: number of images still to do. */
 				'busy'          => __( 'Bezig… nog %d te gaan.', 'goede-hosting' ),
 				'done'          => __( 'Klaar.', 'goede-hosting' ),

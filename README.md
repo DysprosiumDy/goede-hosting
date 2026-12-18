@@ -224,16 +224,26 @@ inhoudspakket*, *Uit SEO-wijzigingen*, *Automatische tekst* (a copied automatic 
   an SEO change file from the analysis tools (`seo.py changes` in goede-hosting-tools; format in its
   `docs/seo-changes.md`): SEO title, description and noindex, alt texts in the media library, redirects, an exact text
   replacement in a page, a page's whole content and new pages (draft by default), plus tasks done by hand. Every change
-  carries the value it expects (`old`, or for page content the sha1 of the exported content); the preview shows per
-  change *Klaar*, *Al gedaan*, *Gewijzigd* (applied only when ticked), *Kan niet* or *Taak*. A text replacement must
-  match exactly once and may not change the page's blocks or make their attributes invalid JSON; an alt change with
-  an empty text and a redirect code other than 301, 302, 307 or 410 are refused. Pages are found by path (also on a
-  site in a subfolder) and images by any of their addresses (a size, `-scaled`, a `.jpg.webp` copy), so a file also
-  works on a copy of the site (after confirming the other address). Every applied change is logged at once with the
-  previous value (option `goede_hosting_seo_changes_log`, last 20; a run that stops halfway can still be undone) and
-  can be undone per change, newest first, each checked again just before (undoing a later change on the same page can
-  make an earlier one possible again); a change that failed to undo stays in the log. Content changes also leave a
-  WordPress revision. Fields set this way are marked *Uit SEO-wijzigingen*.
+  carries the value it expects (`old`, or for page content the sha1 of the exported content); the preview (kept 3 hours)
+  shows per change *Klaar*, *Al gedaan*, *Gewijzigd* (applied only when ticked), *Kan niet* or *Taak*.
+  - Refused: a text replacement that doesn't match exactly once, changes the page's blocks or makes their attributes
+    invalid JSON; an empty alt text; a redirect code other than 301, 302, 307 or 410; an id used more than once; a page
+    or image the user may not edit. A new page set to publish is saved as a draft for a user who may not publish.
+  - *Gewijzigd* with a reason: another SEO plugin is active (Yoast etc. override title, description and noindex),
+    someone has the page open in the editor, a redirect from an address where a published page lives (it would hide
+    it). A change that turned into *Gewijzigd* after the preview is skipped (the preview posts what it showed).
+  - Pages are found by path (also on a site in a subfolder) and images by any of their addresses (a size, `-scaled`, a
+    `.jpg.webp` copy), so a file also works on a copy of the site (after confirming the other address).
+  - One run at a time (option `goede_hosting_seo_changes_lock`). A page's content is checked after saving: when WordPress
+    filtered it (a user without `unfiltered_html`), the page is put back and the change fails. During a run pages make
+    no revision per change: the version from before the run and the result are kept as revisions.
+  - Every applied change is logged at once (option `goede_hosting_seo_changes_log`, last 20 imports, at most 2 MB): a
+    field's previous value, a replacement's place and old text (not the page), a content change's previous content.
+    When the log can't be written, that change is put back and the run stops. Changes are matched to the log by id
+    and a fingerprint of what they do, so a later file reusing an id isn't taken as done.
+  - Undo per change, newest first, each checked again just before; the undo screen judges changes on one page as undo
+    will (the second of two replacements first). A change that failed to undo stays in the log, with its reason shown.
+    Fields set this way are marked *Uit SEO-wijzigingen*.
 - **Go-live checklist** at the top of Goede Hosting > SEO: search engines allowed, permalinks, Search Console code,
   home page description, social image, site icon, privacy page, company details for the schema; links to fix each,
   and to submit the sitemap in Search Console and Bing.
@@ -422,31 +432,43 @@ Off until *Zwevende WhatsApp-knop tonen* is ticked in Bedrijfsgegevens and a Wha
 ## Images (`images`, off by default)
 Goede Hosting > Afbeeldingen (administrators). Lighter images through **WebP copies**; nothing else changes:
 - Each JPEG and PNG in the media library gets a WebP copy of its full size and of every size WordPress made, next to
-  the file, with `.webp` added to the whole name (`photo-300x200.jpg.webp`). Made in a WP-Cron job about 30 seconds
-  after WordPress saves an image's data (upload, edit, regenerate; setting *Nieuwe uploads*), so uploading is not
-  slower, or with the button *Bestaande afbeeldingen lichter maken* (REST `POST goede-hosting/v1/images/batch`,
-  about 8 seconds a call, a second's pause between calls, until all are done). An original replaced under the same
-  name (other size or date) gets a new copy. An image is marked busy while it is converted, so one that makes PHP
-  stop shows as failed instead of being tried again and again; *Mislukte afbeeldingen opnieuw proberen* retries
-  those (and images whose file was missing). Uploads may not take a copy's name (`foto.jpg.webp` becomes
-  `foto-jpg.webp`), and an existing file is never overwritten by a copy. Quality 80 by
-  default (50–95). A copy is kept only when it is smaller. GIF, WebP, AVIF and SVG are left alone. The copies are
-  not media items: the library shows each image once; its edit screen shows *WebP-kopie: 774 KB → 363 KB*.
+  the file, with `.webp` added to the whole name (`photo-300x200.jpg.webp`). JPEG copies are lossy (quality 80 by
+  default, 50–95); PNG copies lossless (logos, screenshots and text stay sharp; Imagick or GD directly, as WordPress'
+  editor can't write lossless WebP). A copy is kept only when it is smaller. GIF, WebP, AVIF and SVG are left alone.
+  The copies are not media items: the library shows each image once; its edit screen shows *WebP-kopie: 774 KB → 363 KB*.
+- **When:** when WordPress saves an image's data (upload, edit, regenerate, media replace) the image goes in a queue
+  (option `goede_hosting_images_queue`); one WP-Cron job (`goede_hosting_images_drain`) converts for ~20 seconds per run
+  and plans itself again while images are left, so uploading is not slower. New images only with *Nieuwe uploads* on;
+  an image that already has copies always, so its copies never show an old picture: it is marked `stale` at that
+  moment, and until the new copies are there visitors get the original. Page views need no extra file checks for this.
+  (A file overwritten outside WordPress, e.g. by FTP, isn't noticed until *Alles opnieuw maken*.) Without visitors WP-Cron doesn't
+  run; on Plesk a real cron for `wp-cron.php` avoids that.
+- **Buttons** (REST `POST goede-hosting/v1/images/batch`, about 8 seconds a call, a second's pause between calls):
+  *Bestaande afbeeldingen lichter maken* (images without copies), *Mislukte afbeeldingen opnieuw proberen*, *Alles
+  opnieuw maken* (every image again: after a quality change, the page counts images made with another quality, or after
+  a move without the `.webp` files) and *Alle WebP-kopieën verwijderen*.
+- **Failures:** an image is marked busy while it is converted; one whose conversion keeps stopping PHP (memory, time) is
+  given up after two tries (*Afgebroken*) instead of being picked again and again, until it is retried by hand. A missing
+  file is reported. Uploads may not take a copy's name (`foto.jpg.webp` becomes `foto-jpg.webp`; also `.jpe`, `.png`,
+  `.gif`); a file at a copy's name is only replaced when it is this image's copy or no media item owns it.
 - **Originals are never changed** and keep their addresses (links in e-mails, Google Images).
 - **Visitors get the copies**: the filters `wp_get_attachment_image_src`, `wp_calculate_image_srcset` and
   `wp_content_img_tag` (content, templates and template parts) put the `.webp` address in the page, only while the
-  copy of the full size is on disk (a site moved without its `.webp` files shows the originals). Not in the admin,
-  the REST API (the editor keeps storing the original addresses), AJAX, cron, feeds (e-mail programs) or `<head>`
-  (social previews and schema keep the JPEG). A `.webp` address still gets its width, height and srcset
-  (`wp_image_src_get_dimensions`). Filter `goede_hosting_images_serve_webp` (false: originals). Images that don't go through
-  WordPress (CSS backgrounds, theme files) stay as they are.
-- The way back: switch the module off (pages show the originals again at once), or *Alle WebP-kopieën verwijderen*.
-  A deleted image takes its copies with it, also while the module is off (`includes/images/cleanup.php`, always
-  loaded). Nginx's page cache needs no clearing (Plesk keeps pages ~5 seconds).
-- The record per image is post meta `_goede_hosting_webp` (`files`: name → bytes before, bytes after (0 = not kept)
-  and the original's mtime; `old`: files of an earlier version of an edited image, whose copies stay for old links;
-  `error`; `busy` while converting). The status page reads all records in one query. Needs GD or Imagick with WebP;
-  without it the page says so and nothing is made.
+  image isn't marked stale and the copy of its full size is on disk (one file check per image per page view). Not in the admin, the REST API (the editor keeps storing
+  the original addresses), AJAX, cron, feeds (e-mail programs) or `<head>` (social previews and schema keep the JPEG).
+  A `.webp` address still gets its width, height and srcset (`wp_image_src_get_dimensions`). Filter
+  `goede_hosting_images_serve_webp` (false: originals). Images that don't go through WordPress (CSS backgrounds such
+  as a Cover block with a fixed background, theme files) stay as they are.
+- **The way back:** switch the module off (pages show the originals again at once; the copies stay on disk until
+  *Alle WebP-kopieën verwijderen*, which only exists while the module is on), or that button. Always, also with the
+  module off (`includes/images/cleanup.php`): a deleted image takes its copies with it, and an image changed while the
+  module is off loses its copies. **Deleting the plugin** removes all copies, records and the module's options
+  (`uninstall.php`; it also removes the SEO change log; settings, forms, SEO fields and redirects stay). Nginx's page
+  cache needs no clearing (Plesk keeps pages ~5 seconds).
+- The record per image is post meta `_goede_hosting_webp` (`q`: quality; `files`: name → bytes before, bytes after
+  (0 = not kept) and the original's mtime; `old`: files of an earlier version of an edited image, whose copies stay
+  for old links; `error`; `busy`/`tries` while converting; `stale` after a change until the new copies are made). Counts are SQL counts; the status page reads the records
+  in chunks of 500. Needs GD or Imagick with WebP; without it the page says so and nothing is made.
 
 ## Footer blocks (always on)
 `includes/footer-blocks.php`, not a module (it can't be switched off in Modules). Both blocks render on the server,

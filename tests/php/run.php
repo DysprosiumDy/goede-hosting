@@ -286,7 +286,7 @@ check( 'changes: no redirect from the front page', isset( $file['changes'][3]['e
 check( 'changes: new page path gets a slash, draft by default', array( $file['changes'][4]['path'], $file['changes'][4]['post_status'], $file['changes'][4]['seo']['title'] ), array( '/klachten/scoliose/', 'draft', 'S' ) );
 check( 'changes: old_sha1 must be a sha1', isset( $file['changes'][5]['error'] ), true );
 check( 'changes: unknown type refused', isset( $file['changes'][6]['error'] ), true );
-check( 'changes: an id used twice refused', isset( $file['changes'][7]['error'] ), true );
+check( 'changes: an id used twice refused, both times', array( isset( $file['changes'][7]['error'] ), isset( $file['changes'][0]['error'] ) ), array( true, true ) );
 check( 'changes: a missing field refused, missing id numbered', array( $file['changes'][8]['id'], isset( $file['changes'][8]['error'] ) ), array( 'wijziging-9', true ) );
 $file = goede_hosting_seo_changes_parse( json_encode( array(
 	'format'  => 'goede-hosting-seo-changes',
@@ -324,6 +324,9 @@ check( 'replace: not found', goede_hosting_seo_changes_replace_status( $page, 'B
 check( 'replace: more than once', goede_hosting_seo_changes_replace_status( $page, 'ier', 'X' )[0], 'blocked' );
 check( 'replace: replaced', goede_hosting_seo_changes_replace( $page, '>hier</a>', '>meer over nekklachten</a>' ), str_replace( '>hier</a>', '>meer over nekklachten</a>', $page ) );
 check( 'replace: may not touch the blocks', is_wp_error( goede_hosting_seo_changes_replace( $page, '<!-- /wp:heading -->', '' ) ), true );
+check( 'replace: shortening is ready, not done', goede_hosting_seo_changes_replace_status( '<h1>Chiropractor in Lent | Chiropro</h1>', 'Chiropractor in Lent | Chiropro', 'Chiropractor in Lent' )[0], 'ready' );
+check( 'replace: shortened text counts as done afterwards', goede_hosting_seo_changes_replace_status( '<h1>Chiropractor in Lent</h1>', 'Chiropractor in Lent | Chiropro', 'Chiropractor in Lent' )[0], 'done' );
+check( 'yes/no values', array_map( 'goede_hosting_seo_changes_bool', array( true, 'false', '0', 1, 'ja', 'misschien', null ) ), array( true, false, false, true, true, null, null ) );
 check( 'replace: may not break block attributes', is_wp_error( goede_hosting_seo_changes_replace( '<!-- wp:x/y {"t":"Oud"} /-->', 'Oud"', 'Oud' ) ), true );
 check( 'replace: attribute text may change', goede_hosting_seo_changes_replace( '<!-- wp:x/y {"t":"Oud"} /-->', '"Oud"', '"Nieuw"' ), '<!-- wp:x/y {"t":"Nieuw"} /-->' );
 check( 'replace: empty new text means deleting', goede_hosting_seo_changes_replace( '<p>Weg ermee. Blijft.</p>', 'Weg ermee. ', '' ), '<p>Blijft.</p>' );
@@ -335,6 +338,7 @@ check( 'tokens: id in attributes, URL in markup', goede_hosting_seo_changes_toke
 check( 'tokens: files used', goede_hosting_seo_changes_token_files( '{{media:a.jpg}} "{{media-id:a.jpg}}" {{media:b.png}}' ), array( 'a.jpg', 'b.png' ) );
 check( 'image: size variant to the original', goede_hosting_seo_changes_original_image( '/wp-content/uploads/2026/11/team-300x200.jpg' ), '/wp-content/uploads/2026/11/team.jpg' );
 check( 'image: WebP copy to the original', goede_hosting_seo_changes_original_image( '/u/team-300x200.jpg.webp' ), '/u/team.jpg' );
+check( 'image: .jpe WebP copy', goede_hosting_seo_changes_original_image( '/u/oud.jpe.webp' ), '/u/oud.jpe' );
 check( 'image: a real .webp upload stays', goede_hosting_seo_changes_original_image( '/u/foto.webp' ), '/u/foto.webp' );
 check( 'image: paths to try include -scaled', goede_hosting_seo_changes_image_paths( '/u/foto-300x200.jpg' ), array( '/u/foto-300x200.jpg', '/u/foto.jpg', '/u/foto-scaled.jpg' ) );
 check( 'image: scaled to the original', goede_hosting_seo_changes_original_image( '/wp-content/uploads/foto-scaled.JPG' ), '/wp-content/uploads/foto.JPG' );
