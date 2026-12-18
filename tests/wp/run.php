@@ -83,6 +83,14 @@ check( 'images: dimensions of a WebP address', wp_image_src_get_dimensions( wp_g
 add_filter( 'wp_doing_cron', '__return_true' );
 check( 'images: cron keeps the originals', str_ends_with( (string) wp_get_attachment_image_url( $id, 'large' ), '.jpg' ), true );
 remove_filter( 'wp_doing_cron', '__return_true' );
+add_filter( 'goede_hosting_images_serve_webp', '__return_false' );
+$medium = wp_get_attachment_image_url( $id, 'medium' );
+remove_filter( 'goede_hosting_images_serve_webp', '__return_false' );
+$tag    = apply_filters( 'wp_content_img_tag', '<img src="' . $medium . '" alt="">', 'the_content', 0 );
+check( 'images: content image without its ID gets the WebP via a lookup', str_contains( $tag, '.jpg.webp' ), true );
+do_action( 'shutdown' );
+$rel = substr( (string) wp_parse_url( $medium, PHP_URL_PATH ), strlen( (string) wp_parse_url( wp_get_upload_dir()['baseurl'], PHP_URL_PATH ) ) + 1 );
+check( 'images: the lookup is remembered for the next page view', (int) ( get_option( 'goede_hosting_images_urls' )[ $rel ] ?? 0 ), $id );
 
 // A replaced original: never the outdated copy, and a new copy even with "Nieuwe uploads" off.
 update_option( GOEDE_HOSTING_IMAGES_OPTION, array( 'quality' => 80, 'auto' => false ) );
@@ -100,17 +108,69 @@ check( 'images: replaced original: the original is served until there is a new c
 check( 'images: replaced original is queued with "Nieuwe uploads" off', in_array( $idr, (array) get_option( GOEDE_HOSTING_IMAGES_QUEUE ), true ), true );
 do_action( 'goede_hosting_images_drain' );
 check( 'images: replaced original gets a new copy, no longer stale', array( goede_hosting_images_record( $idr )['files'][ $name ][0], isset( goede_hosting_images_record( $idr )['stale'] ) ), array( filesize( $full ), false ) );
+
+// Changed again while it is converted: stays marked, and the queue does it once more.
+$once   = false;
+$change = function ( $editors ) use ( &$once, $idr ) {
+	if ( ! $once ) {
+		$once = true;
+		goede_hosting_images_on_save( wp_get_attachment_metadata( $idr ), $idr );
+	}
+	return $editors;
+};
+add_filter( 'wp_image_editors', $change );
+$again = goede_hosting_images_convert( $idr, array( 'redo' => true ) );
+remove_filter( 'wp_image_editors', $change );
+check( 'images: changed during the conversion: still marked, converted again', array( ! empty( $again['stale'] ), ! empty( $again['again'] ), in_array( $idr, (array) get_option( GOEDE_HOSTING_IMAGES_QUEUE ), true ) ), array( true, true, true ) );
+check( 'images: and its outdated copies are not served meanwhile', str_ends_with( (string) wp_get_attachment_image_url( $idr, 'full' ), '.jpg' ), true );
+do_action( 'goede_hosting_images_drain' );
+check( 'images: the queue made it up to date', array( isset( goede_hosting_images_record( $idr )['stale'] ), get_option( GOEDE_HOSTING_IMAGES_QUEUE ) ), array( false, array() ) );
+
+// The queue's next run is planned before converting, so PHP stopping on an image doesn't stop the queue.
+wp_clear_scheduled_hook( 'goede_hosting_images_drain' );
+update_option( GOEDE_HOSTING_IMAGES_QUEUE, array( $idr ), false );
+$crash = function ( $meta_id, $post_id, $key, $value ) {
+	if ( GOEDE_HOSTING_IMAGES_META === $key && ! empty( $value['busy'] ) ) {
+		throw new RuntimeException( 'PHP stopt' ); // Right after the image was marked busy.
+	}
+};
+add_action( 'updated_post_meta', $crash, 20, 4 );
+try {
+	goede_hosting_images_drain();
+} catch ( RuntimeException $e ) {
+	unset( $e );
+}
+remove_action( 'updated_post_meta', $crash, 20 );
+check( 'images: a crash leaves the next run planned', (bool) wp_next_scheduled( 'goede_hosting_images_drain' ), true );
+check( 'images: and the image busy, so the next run counts a try', ! empty( goede_hosting_images_record( $idr )['busy'] ), true );
+check( 'images: while another request may still convert it, it is left alone', is_wp_error( goede_hosting_images_convert( $idr ) ), true );
+$rec = goede_hosting_images_record( $idr );
+update_post_meta( $idr, GOEDE_HOSTING_IMAGES_META, array_merge( $rec, array( 'busy' => time() - 300 ) ) );
+do_action( 'goede_hosting_images_drain' );
+check( 'images: the next run converts it', array( isset( goede_hosting_images_record( $idr )['busy'] ), goede_hosting_images_record( $idr )['error'] ), array( false, '' ) );
+
+// A size file that went missing doesn't keep the image's other copies away.
+$meta  = wp_get_attachment_metadata( $idr );
+$thumb = dirname( get_attached_file( $idr ) ) . '/' . $meta['sizes']['thumbnail']['file'];
+wp_delete_file( $thumb );
+wp_delete_file( goede_hosting_images_copy_name( $thumb ) );
+wp_update_attachment_metadata( $idr, $meta );
+do_action( 'goede_hosting_images_drain' );
+check( 'images: missing size: error, but the other copies are served', array( str_starts_with( goede_hosting_images_record( $idr )['error'], 'Bestand ontbreekt' ), str_ends_with( (string) wp_get_attachment_image_url( $idr, 'medium' ), '.webp' ) ), array( true, true ) );
 update_option( GOEDE_HOSTING_IMAGES_OPTION, array( 'quality' => 80, 'auto' => true ) );
 
 // A conversion that never finished: retried twice by the queue, then left alone until retried by hand.
 $stuck = goede_hosting_images_record( $id );
-update_post_meta( $id, GOEDE_HOSTING_IMAGES_META, array_merge( $stuck, array( 'busy' => time(), 'tries' => 1 ) ) );
+update_post_meta( $id, GOEDE_HOSTING_IMAGES_META, array_merge( $stuck, array( 'busy' => time() - 300, 'tries' => 1 ) ) );
 $given_up = goede_hosting_images_convert( $id );
 check( 'images: an image that keeps stopping PHP is given up', str_starts_with( $given_up['error'], 'Afgebroken' ), true );
 check( 'images: and counts as failed', in_array( $id, goede_hosting_images_failed(), true ), true );
 $res = $batch( 'retry' );
 check( 'images: retry batch handles it', array( in_array( $id, $res['ids'], true ), $res['left'] ), array( true, 0 ) );
 check( 'images: no longer failed', in_array( $id, goede_hosting_images_failed(), true ), false );
+update_post_meta( $id, GOEDE_HOSTING_IMAGES_META, array_merge( goede_hosting_images_record( $id ), array( 'busy' => time() - 300, 'tries' => 0 ) ) );
+$res = $batch( 'redo', array( 'after' => $id - 1 ) );
+check( 'images: a redo also counts a try when PHP stopped on the image', goede_hosting_images_record( $id )['error'], '' );
 
 // A missing original file.
 $id2 = gh_test_upload( 'gh-test-weg.jpg', 900, 600 );
@@ -129,11 +189,30 @@ imagepng( $png, $tmp );
 $idp = media_handle_sideload( array( 'name' => 'gh-test-logo.png', 'tmp_name' => $tmp ), 0 );
 goede_hosting_images_convert( $idp );
 $copy = goede_hosting_images_copy_name( get_attached_file( $idp ) );
-check( 'images: PNG copy is lossless WebP (VP8L)', file_exists( $copy ) ? substr( (string) file_get_contents( $copy ), 12, 4 ) : 'geen kopie', 'VP8L' );
+check( 'images: PNG copy is lossless WebP (VP8L), without a quality', array( file_exists( $copy ) ? substr( (string) file_get_contents( $copy ), 12, 4 ) : 'geen kopie', isset( goede_hosting_images_record( $idp )['q'] ) ), array( 'VP8L', false ) );
 
 // A copy whose record was lost is recognised as ours.
 delete_post_meta( $idr, GOEDE_HOSTING_IMAGES_META );
-check( 'images: copy without record is remade, not refused', goede_hosting_images_convert( $idr )['error'], '' );
+check( 'images: copy without record is remade, not refused', str_starts_with( goede_hosting_images_convert( $idr )['error'], 'Er staat al' ), false );
+
+// Another media item's own .webp file at a copy's name: never overwritten or deleted, also when the record knows
+// the name.
+$taken = goede_hosting_images_copy_name( get_attached_file( $id3 = gh_test_upload( 'gh-test-bezet.jpg', 900, 600 ) ) );
+goede_hosting_images_convert( $id3 );
+$other = wp_insert_attachment( array( 'post_mime_type' => 'image/webp', 'post_title' => 'Eigen WebP' ), $taken );
+file_put_contents( $taken, 'van een ander' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+$res3 = goede_hosting_images_convert( $id3, array( 'redo' => true ) );
+check( 'images: another item\'s file at the copy name is refused', array( str_starts_with( $res3['error'], 'Er staat al een ander bestand' ), file_get_contents( $taken ) ), array( true, 'van een ander' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+goede_hosting_images_delete_copies( $id3 );
+check( 'images: and not deleted with this image\'s copies', file_exists( $taken ), true );
+wp_delete_attachment( $other, true );
+
+// Copies of an earlier version whose original is gone are removed.
+$dir3 = dirname( get_attached_file( $id3 ) );
+file_put_contents( "$dir3/gh-test-bezet-oud.jpg.webp", 'oud' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+update_post_meta( $id3, GOEDE_HOSTING_IMAGES_META, array_merge( goede_hosting_images_record( $id3 ), array( 'old' => array( 'gh-test-bezet-oud.jpg' => array( 10, 5, 1 ) ) ) ) );
+$res3 = goede_hosting_images_convert( $id3 );
+check( 'images: an old copy without its original goes', array( $res3['old'], file_exists( "$dir3/gh-test-bezet-oud.jpg.webp" ) ), array( array(), false ) );
 
 // Status numbers, and redoing everything after a quality change.
 $status = goede_hosting_images_status();
@@ -146,22 +225,27 @@ do {
 	$after = $res['last'];
 } while ( $res['left'] > 0 && $res['handled'] > 0 );
 check( 'images: redo made every copy with the new quality', array( goede_hosting_images_status()['other_q'], goede_hosting_images_record( $id )['q'] ), array( 0, 60 ) );
+// A record whose image is gone from the database, and one on post 0: not counted; removed by "remove" and uninstall.
+global $wpdb;
+$wpdb->insert( $wpdb->postmeta, array( 'post_id' => 0, 'meta_key' => GOEDE_HOSTING_IMAGES_META, 'meta_value' => serialize( array( 'q' => 10, 'files' => array() ) ) ) ); // phpcs:ignore
+$wpdb->insert( $wpdb->postmeta, array( 'post_id' => 999999, 'meta_key' => GOEDE_HOSTING_IMAGES_META, 'meta_value' => serialize( array( 'q' => 10, 'files' => array() ) ) ) ); // phpcs:ignore
+check( 'images: records without an image are not counted', goede_hosting_images_status()['other_q'], 0 );
 
 // Upload names that look like a copy, and copies that are not on disk.
 check( 'images: an upload cannot take a copy\'s name', array( sanitize_file_name( 'Foto.JPG.webp' ), sanitize_file_name( 'oud.jpe.webp' ) ), array( 'Foto-JPG.webp', 'oud-jpe.webp' ) );
-$id3 = gh_test_upload( 'gh-test-verhuisd.jpg', 900, 600 );
-goede_hosting_images_convert( $id3 );
-foreach ( glob( dirname( get_attached_file( $id3 ) ) . '/gh-test-verhuisd*.webp' ) as $copy ) {
+$id4 = gh_test_upload( 'gh-test-verhuisd.jpg', 900, 600 );
+goede_hosting_images_convert( $id4 );
+foreach ( glob( dirname( get_attached_file( $id4 ) ) . '/gh-test-verhuisd*.webp' ) as $copy ) {
 	wp_delete_file( $copy );
 }
-check( 'images: copies gone from disk: originals are served', str_ends_with( (string) wp_get_attachment_image_url( $id3, 'large' ), '.jpg' ), true );
+check( 'images: copies gone from disk: originals are served', str_ends_with( (string) wp_get_attachment_image_url( $id4, 'large' ), '.jpg' ), true );
 
 // Deleting an image deletes its copies; uninstalling deletes all.
 wp_delete_attachment( $id, true );
 check( 'images: delete takes the copies', count( glob( "$dir/gh-test-foto*" ) ), 0 );
 goede_hosting_images_uninstall();
-check( 'images: uninstall removes every copy and record', array( count( glob( "$dir/*.webp" ) ), goede_hosting_images_counts()['done'], get_option( GOEDE_HOSTING_IMAGES_OPTION ) ), array( 0, 0, false ) );
-foreach ( array( $id2, $id3, $idr, $idp ) as $gone ) {
+check( 'images: uninstall removes every copy and record', array( count( glob( "$dir/*.webp" ) ), (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key = %s", GOEDE_HOSTING_IMAGES_META ) ), get_option( GOEDE_HOSTING_IMAGES_OPTION ) ), array( 0, 0, false ) ); // phpcs:ignore
+foreach ( array( $id2, $id3, $id4, $idr, $idp ) as $gone ) {
 	wp_delete_attachment( $gone, true );
 }
 wp_clear_scheduled_hook( 'goede_hosting_images_drain' );
@@ -262,10 +346,115 @@ $undo = goede_hosting_seo_changes_undo( $result['log'], array( 'a' ), array( 'a'
 check( 'undo: a changed item ticked knowingly is undone', array( $undo['undone'], get_post_meta( $image, '_wp_attachment_image_alt', true ) ), array( array( 'a' ), '' ) );
 check( 'undo: the page got a revision of before and after, not one per change', count( wp_get_post_revisions( $gh_page ) ) <= 4, true );
 
+// Input that must not reach the front page or crash.
+$bad = $parse(
+	array(
+		array( 'id' => 'b1', 'type' => 'seo_title', 'page' => false, 'new' => 'X' ),
+		array( 'id' => 'b2', 'type' => 'seo_title', 'page' => '?x=1', 'new' => 'X' ),
+		array( 'id' => 'b3', 'type' => 'replace', 'page' => '/gh-test/', 'old' => false, 'new' => 'X' ),
+		array( 'id' => 'b4', 'type' => 'content', 'page' => array( 1 ), 'old_sha1' => sha1( 'x' ), 'new' => 'X' ),
+		array( 'id' => 'ok', 'type' => 'seo_title', 'page' => 'https://example.org/gh-test/?utm=1', 'new' => 'X' ),
+	)
+);
+check( 'import: odd page and old values are refused, not the front page', array_values( $statuses( $bad ) ), array( 'blocked', 'blocked', 'blocked', 'blocked', 'ready' ) );
+check( 'import: a byte order mark is fine; version 1.9 is not', array( is_array( goede_hosting_seo_changes_parse( "\xEF\xBB\xBF" . wp_json_encode( array( 'format' => 'goede-hosting-seo-changes', 'version' => 1, 'changes' => array( array( 'type' => 'task' ) ) ) ) ) ), is_wp_error( goede_hosting_seo_changes_parse( wp_json_encode( array( 'format' => 'goede-hosting-seo-changes', 'version' => '1.9', 'changes' => array( array( 'type' => 'task' ) ) ) ) ) ) ), array( true, true ) );
+
+// Backslashes, external targets, loops, the same thing twice, new page addresses.
+goede_hosting_redirect_save( array( 'source' => '/gh-b/', 'target' => '/gh-c/', 'code' => 301 ) );
+$more = $parse(
+	array(
+		array( 'id' => 's1', 'type' => 'seo_title', 'page' => '/gh-test/', 'new' => 'Rug\\nek 50\\50' ),
+		array( 'id' => 's2', 'type' => 'alt', 'image' => $webp, 'new' => 'Map C:\\foto' ),
+		array( 'id' => 'e1', 'type' => 'redirect', 'from' => '/gh-ext/', 'to' => 'https://example.com/a b/ü' ),
+		array( 'id' => 'l1', 'type' => 'redirect', 'from' => '/gh-a/', 'to' => '/gh-b/' ),
+		array( 'id' => 'l2', 'type' => 'redirect', 'from' => '/gh-c/', 'to' => '/gh-a/' ),
+		array( 'id' => 'g1', 'type' => 'redirect', 'from' => '/gh-zelfde/', 'code' => 410 ),
+		array( 'id' => 'g2', 'type' => 'redirect', 'from' => '/gh-zelfde/', 'to' => '/' ),
+		array( 'id' => 'u1', 'type' => 'new_page', 'path' => '/über-ons/', 'title' => 'Over', 'content' => 'x' ),
+		array( 'id' => 'u2', 'type' => 'new_page', 'path' => '/GH-Hoofd/', 'title' => 'Hoofd', 'content' => 'x' ),
+		array( 'id' => 'u3', 'type' => 'new_page', 'path' => '/hello-world/', 'title' => 'Hallo', 'content' => 'x' ),
+	)
+);
+$st   = $statuses( $more );
+check( 'import: a three-step loop and a second change of the same address are refused; non-ASCII and post addresses flagged', array( $st['l1'], $st['l2'], $st['g1'], $st['g2'], $st['u1'], $st['u2'], $st['u3'] ), array( 'ready', 'blocked', 'ready', 'blocked', 'blocked', 'ready', 'conflict' ) );
+$res4 = goede_hosting_seo_changes_apply( $more, array( 's1', 's2', 'e1' ) );
+$st   = $statuses( $more );
+check( 'import: backslashes kept, external target done after applying', array( get_post_meta( $gh_page, '_gh_seo_title', true ), get_post_meta( $image, '_wp_attachment_image_alt', true ), $st['s1'], $st['s2'], $st['e1'] ), array( 'Rug\\nek 50\\50', 'Map C:\\foto', 'done', 'done', 'done' ) );
+goede_hosting_seo_changes_undo( $res4['log'], array( 's1', 's2', 'e1' ) );
+check( 'import: undo with backslashes', get_post_meta( $image, '_wp_attachment_image_alt', true ), '' );
+
+// Two replacements on one page: only the earlier one undone (the screen showed it ready, as part of a chain).
+$two  = $parse(
+	array(
+		array( 'id' => 'r1', 'type' => 'replace', 'page' => '/gh-test/', 'old' => 'Welkom', 'new' => 'Hallo' ),
+		array( 'id' => 'r2', 'type' => 'replace', 'page' => '/gh-test/', 'old' => 'Lees hier meer.', 'new' => 'Lees verder.' ),
+	)
+);
+$res5  = goede_hosting_seo_changes_apply( $two, array( 'r1', 'r2' ) );
+$entry = current( array_filter( goede_hosting_seo_changes_log(), fn( $e ) => $e['id'] === $res5['log'] ) );
+$seen5 = array();
+foreach ( goede_hosting_seo_changes_undo_check( $entry ) as $item ) {
+	$seen5[ $item['id'] ] = empty( $item['chain'] ) ? $item['status'] : 'chain';
+}
+$undo5 = goede_hosting_seo_changes_undo( $res5['log'], array( 'r1' ), $seen5 );
+check( 'undo: only the earlier of two replacements', array( $seen5['r1'], $undo5['undone'], str_contains( get_post( $gh_page )->post_content, 'Welkom in Lent. Lees verder.' ) ), array( 'chain', array( 'r1' ), true ) );
+goede_hosting_seo_changes_undo( $res5['log'], array( 'r2' ) );
+
+// Undo finds its import by ID also when another import was logged while it waited for the lock.
+$res6 = goede_hosting_seo_changes_apply( $parse( array( array( 'id' => 'h1', 'type' => 'seo_description', 'page' => '/gh-test/', 'new' => 'A' ) ) ), array( 'h1' ) );
+$res7 = goede_hosting_seo_changes_apply( $parse( array( array( 'id' => 'h1', 'type' => 'seo_description', 'page' => '/gh-test-2/', 'new' => 'B' ) ) ), array( 'h1' ) );
+$sneak = function () {
+	$log = goede_hosting_seo_changes_log();
+	array_unshift( $log, array( 'id' => 'tussendoor', 'date' => gmdate( 'c' ), 'user' => '', 'title' => 'x', 'site' => '', 'items' => array() ) );
+	update_option( GOEDE_HOSTING_SEO_CHANGES_LOG, $log, false );
+};
+add_action( 'add_option_' . GOEDE_HOSTING_SEO_CHANGES_LOCK, $sneak );
+goede_hosting_seo_changes_undo( $res6['log'], array( 'h1' ) );
+remove_action( 'add_option_' . GOEDE_HOSTING_SEO_CHANGES_LOCK, $sneak );
+check( 'undo: the right import, also when the log shifted', array( get_post_meta( $gh_page, '_gh_seo_desc', true ), get_post_meta( $gh_page2, '_gh_seo_desc', true ) ), array( '', 'B' ) );
+goede_hosting_seo_changes_undo( $res7['log'], array( 'h1' ) );
+
+// A large page is kept compressed in the log and comes back exactly.
+$big   = str_repeat( "<!-- wp:paragraph --><p>Een lange alinea \\ met tekens é ü.</p><!-- /wp:paragraph -->\n", 200 );
+$file8 = $parse( array( array( 'id' => 'big', 'type' => 'content', 'page' => '/gh-test-2/', 'old_sha1' => sha1( get_post( $gh_page2 )->post_content ), 'new' => $big ) ) );
+$keep  = get_post( $gh_page2 )->post_content;
+$res8  = goede_hosting_seo_changes_apply( $file8, array( 'big' ) );
+$item8 = current( array_filter( goede_hosting_seo_changes_log(), fn( $e ) => $e['id'] === $res8['log'] ) )['items'][0];
+goede_hosting_seo_changes_undo( $res8['log'], array( 'big' ) );
+check( 'import: large content logged compressed, undone exactly', array( isset( $item8['before']['gz'] ) || strlen( $keep ) < 2048, get_post( $gh_page2 )->post_content ), array( true, $keep ) );
+
+// Rights: an editor may not add redirects or set noindex; an author may not undo an administrator's change.
+$admin  = get_current_user_id();
+$editor = wp_insert_user( array( 'user_login' => 'gh-redacteur', 'user_pass' => wp_generate_password(), 'role' => 'editor' ) );
+$author = wp_insert_user( array( 'user_login' => 'gh-auteur', 'user_pass' => wp_generate_password(), 'role' => 'author' ) );
+$res9   = goede_hosting_seo_changes_apply( $parse( array( array( 'id' => 'adm', 'type' => 'seo_title', 'page' => '/gh-test/', 'new' => 'Van de beheerder' ) ) ), array( 'adm' ) );
+wp_set_current_user( $editor );
+$st = $statuses( $parse( array( array( 'id' => 'r', 'type' => 'redirect', 'from' => '/gh-x/', 'to' => '/' ), array( 'id' => 'n', 'type' => 'noindex', 'page' => '/gh-test/', 'new' => true ), array( 'id' => 't', 'type' => 'seo_title', 'page' => '/gh-test/', 'new' => 'Mag' ) ) ) );
+check( 'rights: editor: no redirects or noindex; titles yes (here a conflict: the title is filled)', array( $st['r'], $st['n'], $st['t'] ), array( 'blocked', 'blocked', 'conflict' ) );
+wp_set_current_user( $author );
+$undo9 = goede_hosting_seo_changes_undo( $res9['log'], array( 'adm' ) );
+check( 'rights: an author can\'t undo it', array( $undo9['undone'], get_post_meta( $gh_page, '_gh_seo_title', true ) ), array( array(), 'Van de beheerder' ) );
+wp_set_current_user( $admin );
+goede_hosting_seo_changes_undo( $res9['log'], array( 'adm' ) );
+require_once ABSPATH . 'wp-admin/includes/user.php';
+wp_delete_user( $editor );
+wp_delete_user( $author );
+
+// A page change that can't be saved leaves nothing in the log.
+$strip = fn( $c ) => str_replace( 'Pagina', 'Gefilterd', $c );
+add_filter( 'content_save_pre', $strip );
+$res10 = goede_hosting_seo_changes_apply( $parse( array( array( 'id' => 'f2', 'type' => 'replace', 'page' => '/gh-test-2/', 'old' => 'twee', 'new' => 'twee!' ) ) ), array( 'f2' ) );
+remove_filter( 'content_save_pre', $strip );
+check( 'import: a failed save is not logged', array( array_keys( $res10['failed'] ), $res10['log'], goede_hosting_seo_changes_log()[0]['id'] === $res7['log'] || 'tussendoor' === goede_hosting_seo_changes_log()[0]['id'] || goede_hosting_seo_changes_log()[0]['id'] === $res9['log'] ), array( array( 'f2' ), '', true ) );
+
 // Two runs at once.
 add_option( GOEDE_HOSTING_SEO_CHANGES_LOCK, time(), '', false );
 check( 'import: a second run at the same time is refused', is_wp_error( goede_hosting_seo_changes_apply( $file2, array( 'x' ) ) ), true );
+update_option( GOEDE_HOSTING_SEO_CHANGES_LOCK, time() - 700, false );
+check( 'import: a lock left by a stopped run is taken over after ten minutes', is_array( goede_hosting_seo_changes_apply( $file2, array( 'x' ) ) ), true );
+check( 'import: and released again', get_option( GOEDE_HOSTING_SEO_CHANGES_LOCK ), false );
 delete_option( GOEDE_HOSTING_SEO_CHANGES_LOCK );
+goede_hosting_redirect_delete( array( goede_hosting_redirect_find_source( '/gh-b' ) ) );
 
 foreach ( array( $gh_page, $gh_page2, $kind ) as $gone ) {
 	wp_delete_post( $gone, true );

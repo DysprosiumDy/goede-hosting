@@ -35,6 +35,15 @@ function goede_hosting_images_page() {
 	$settings = goede_hosting_images_settings();
 	$status   = goede_hosting_images_status();
 	$editor   = _wp_image_editor_choose( array( 'mime_type' => 'image/jpeg' ) );
+	// Images waiting for new copies are in the queue and its cron job is planned (after the module was off, or a
+	// queue entry was lost).
+	if ( $status['stale'] && goede_hosting_images_supported() ) {
+		foreach ( array_slice( $status['stale'], 0, 500 ) as $stale ) {
+			goede_hosting_images_enqueue( $stale );
+		}
+	} elseif ( get_option( GOEDE_HOSTING_IMAGES_QUEUE ) && ! wp_next_scheduled( 'goede_hosting_images_drain' ) ) {
+		wp_schedule_single_event( time() + 30, 'goede_hosting_images_drain' );
+	}
 
 	echo '<div class="wrap"><h1>' . esc_html__( 'Afbeeldingen', 'goede-hosting' ) . '</h1>';
 	echo '<p>' . esc_html__( 'Afbeeldingen (JPG en PNG) in de mediabibliotheek krijgen een lichtere WebP-kopie van elk formaat. Bezoekers krijgen de WebP; het origineel blijft ongewijzigd staan en is op zijn oude adres bereikbaar. Zet je deze module uit, dan tonen de pagina\'s meteen weer de originelen.', 'goede-hosting' ) . '</p>';
@@ -76,6 +85,13 @@ function goede_hosting_images_page() {
 			__( '%1$s (de instelling is nu %2$s; maak alles opnieuw om dat toe te passen)', 'goede-hosting' ),
 			number_format_i18n( $status['other_q'] ),
 			$settings['quality']
+		);
+	}
+	if ( $status['waiting'] ) {
+		$rows[ __( 'Wachten op nieuwe kopieën', 'goede-hosting' ) ] = sprintf(
+			/* translators: %s: number of images. */
+			__( '%s (gewijzigd; tot de nieuwe kopieën klaar zijn, zien bezoekers het origineel)', 'goede-hosting' ),
+			number_format_i18n( $status['waiting'] )
 		);
 	}
 	if ( $status['errors'] ) {
@@ -150,7 +166,7 @@ function goede_hosting_images_assets( $hook ) {
 			array(
 				'confirmRemove' => __( 'Alle WebP-kopieën verwijderen? De site toont dan weer de originelen. Je kunt ze later opnieuw maken.', 'goede-hosting' ),
 				'confirmRedo'   => __( 'Alle WebP-kopieën opnieuw maken met de huidige instellingen? Dit kan bij veel afbeeldingen een tijd duren; laat de pagina open.', 'goede-hosting' ),
-				'stuck'         => __( 'Probeer het opnieuw. Een afbeelding die vastliep, staat na tien minuten bij de mislukte afbeeldingen.', 'goede-hosting' ),
+				'stuck'         => __( 'Klik nog eens om verder te gaan waar het stopte. Een afbeelding die het omzetten steeds laat vastlopen, wordt na twee pogingen overgeslagen en staat dan bij de mislukte afbeeldingen.', 'goede-hosting' ),
 				/* translators: %d: number of images still to do. */
 				'busy'          => __( 'Bezig… nog %d te gaan.', 'goede-hosting' ),
 				'done'          => __( 'Klaar.', 'goede-hosting' ),

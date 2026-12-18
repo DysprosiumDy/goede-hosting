@@ -77,9 +77,16 @@ function goede_hosting_seo_changes_handle_apply() {
 	$file = get_transient( goede_hosting_seo_changes_key() );
 	if ( isset( $_POST['cancel'] ) || ! is_array( $file ) ) {
 		delete_transient( goede_hosting_seo_changes_key() );
-		if ( ! isset( $_POST['cancel'] ) ) {
-			goede_hosting_seo_flash( 'overview', __( 'De voorvertoning is verlopen (na drie uur). Kies het bestand opnieuw; er is niets toegepast.', 'goede-hosting' ), 'error' );
+		if ( isset( $_POST['cancel'] ) ) {
+			wp_safe_redirect( goede_hosting_seo_changes_url() );
+			exit;
 		}
+		if ( get_transient( goede_hosting_seo_changes_key() . '_result' ) ) {
+			// A second click on Toepassen: the first one applied the file and its result waits to be shown.
+			wp_safe_redirect( goede_hosting_seo_changes_url( array( 'result' => 1 ) ) );
+			exit;
+		}
+		goede_hosting_seo_flash( 'overview', __( 'Er is geen voorvertoning (meer): ze verloopt na drie uur, en verdwijnt zodra het bestand is toegepast. Kijk bij Eerdere imports of het al is toegepast; kies anders het bestand opnieuw.', 'goede-hosting' ), 'error' );
 		wp_safe_redirect( goede_hosting_seo_changes_url() );
 		exit;
 	}
@@ -89,8 +96,8 @@ function goede_hosting_seo_changes_handle_apply() {
 		wp_safe_redirect( goede_hosting_seo_changes_url() );
 		exit;
 	}
-	$chosen = array_map( 'strval', (array) wp_unslash( $_POST['apply'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the file.
-	$seen   = array_map( 'strval', (array) wp_unslash( $_POST['seen'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with status names.
+	$chosen = array_map( 'strval', array_filter( (array) wp_unslash( $_POST['apply'] ?? array() ), 'is_scalar' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the file.
+	$seen   = array_map( 'strval', array_filter( (array) wp_unslash( $_POST['seen'] ?? array() ), 'is_scalar' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with status names.
 	// phpcs:enable
 	$result = goede_hosting_seo_changes_apply( $file, $chosen, $seen );
 	if ( is_wp_error( $result ) ) {
@@ -112,8 +119,8 @@ function goede_hosting_seo_changes_handle_undo() {
 	goede_hosting_seo_admin_guard( 'gh_seo_changes_undo' );
 	// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in goede_hosting_seo_admin_guard().
 	$log_id = sanitize_text_field( wp_unslash( $_POST['log'] ?? '' ) );
-	$chosen = array_map( 'strval', (array) wp_unslash( $_POST['undo'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the log.
-	$seen   = array_map( 'strval', (array) wp_unslash( $_POST['seen'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with status names.
+	$chosen = array_map( 'strval', array_filter( (array) wp_unslash( $_POST['undo'] ?? array() ), 'is_scalar' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the log.
+	$seen   = array_map( 'strval', array_filter( (array) wp_unslash( $_POST['seen'] ?? array() ), 'is_scalar' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with status names.
 	// phpcs:enable
 	$result = goede_hosting_seo_changes_undo( $log_id, $chosen, $seen );
 	if ( is_wp_error( $result ) ) {
@@ -363,6 +370,10 @@ function goede_hosting_seo_changes_render_result() {
 		}
 	}
 	echo '</p></div>';
+	if ( ! empty( $result['dropped'] ) ) {
+		/* translators: %s: imports with their date. */
+		echo '<div class="notice notice-warning"><p>' . esc_html( sprintf( __( 'Het logboek werd te groot. Deze oudere imports zijn eruit gehaald en kunnen niet meer worden teruggedraaid (de revisies van de pagina\'s blijven): %s.', 'goede-hosting' ), implode( ', ', $result['dropped'] ) ) ) . '</p></div>';
+	}
 }
 
 /**
@@ -420,6 +431,9 @@ function goede_hosting_seo_changes_render_undo( $log_id ) {
 		echo '<tr><th scope="row" class="check-column">';
 		if ( 'ready' === $item['status'] ) {
 			echo '<input type="checkbox" name="undo[]" value="' . $id . '" checked>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+			if ( ! empty( $item['chain'] ) ) {
+				echo '<input type="hidden" name="seen[' . $id . ']" value="chain">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+			}
 		} elseif ( 'conflict' === $item['status'] ) {
 			echo '<input type="checkbox" name="undo[]" value="' . $id . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 			echo '<input type="hidden" name="seen[' . $id . ']" value="conflict">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.

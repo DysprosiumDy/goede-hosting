@@ -11,6 +11,7 @@
 	let errors = 0;
 	let tried = [];
 	let after = 0;
+	let broken = ''; // The action whose last run stopped with an error: clicking it again goes on from there.
 
 	function run( action ) {
 		const data = { action };
@@ -55,11 +56,15 @@
 				return;
 			}
 			errors = 0;
-			tried = [];
-			after = 0;
+			if ( broken !== action ) {
+				tried = [];
+				after = 0;
+			}
+			broken = '';
 			buttons.forEach( ( b ) => ( b.disabled = true ) );
 			progress.textContent = ( text.busy || '' ).replace( '%d', '…' );
 			run( action ).catch( ( error ) => {
+				broken = action;
 				progress.textContent = ( text.failed || '' ) + ' ' + ( error && error.message ? error.message : '' ) + ' ' + ( text.stuck || '' );
 				buttons.forEach( ( b ) => ( b.disabled = false ) );
 			} );

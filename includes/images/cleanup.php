@@ -64,7 +64,8 @@ function goede_hosting_images_delete_copies( $id ) {
 		$names = array_merge( array_keys( (array) ( $record['files'] ?? array() ) ), array_keys( (array) ( $record['old'] ?? array() ) ) );
 		foreach ( $names as $name ) {
 			$copy = goede_hosting_images_copy_name( $dir . '/' . wp_basename( (string) $name ) );
-			if ( file_exists( $copy ) ) {
+			// Never another media item's own .webp file that happens to have a copy's name.
+			if ( file_exists( $copy ) && in_array( goede_hosting_images_file_owner( $copy ), array( 0, (int) $id ), true ) ) {
 				wp_delete_file( $copy );
 			}
 		}
@@ -123,12 +124,14 @@ function goede_hosting_images_file_owner( $path ) {
 function goede_hosting_images_uninstall() {
 	global $wpdb;
 	do {
-		$ids = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s LIMIT 200", GOEDE_HOSTING_IMAGES_META ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- uninstall.
+		$ids = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id > 0 LIMIT 200", GOEDE_HOSTING_IMAGES_META ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- uninstall.
 		foreach ( $ids as $id ) {
 			goede_hosting_images_delete_copies( $id );
 		}
 	} while ( $ids );
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s", GOEDE_HOSTING_IMAGES_META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- rows without a post (post_id 0), which delete_post_meta() can't reach.
 	delete_option( 'goede_hosting_images' );
+	delete_option( 'goede_hosting_images_urls' );
 	delete_option( GOEDE_HOSTING_IMAGES_QUEUE );
 	goede_hosting_images_deactivate();
 }
