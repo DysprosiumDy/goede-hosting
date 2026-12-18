@@ -26,6 +26,7 @@ another one brings it along when switched on, and is switched off with it. Data 
 | `seo` | Titles, descriptions, previews, robots, canonical, Open Graph / X, sitemap, robots.txt, llms.txt | Goede Hosting > SEO and SEO-overzicht (Editors too), editor panel SEO |
 | `importer` | Imports a content package (pages, media, company details) and exports the site's content as one; administrators only | Weergave > Goede Hosting Importeer Inhoud |
 | `whatsapp-button` | Floating WhatsApp button (needs `company`) | checkbox in Bedrijfsgegevens |
+| `images` | WebP copies of JPEG and PNG images, served to visitors; originals untouched (off by default) | Goede Hosting > Afbeeldingen |
 
 Code has the last word: a theme or must-use plugin can switch modules off for good (the Modules page then shows them
 as "uitgezet in code"):
@@ -414,6 +415,25 @@ Off until *Zwevende WhatsApp-knop tonen* is ticked in Bedrijfsgegevens and a Wha
 `.gh-whatsapp-button` (stylesheet handle `goede-hosting-whatsapp`); filters `goede_hosting_whatsapp_button_link`,
 `goede_hosting_whatsapp_button_html`.
 
+## Images (`images`, off by default)
+Goede Hosting > Afbeeldingen (administrators). Lighter images through **WebP copies**; nothing else changes:
+- Each JPEG and PNG in the media library gets a WebP copy of its full size and of every size WordPress made, next to
+  the file, with `.webp` added to the whole name (`photo-300x200.jpg.webp`). Made when WordPress saves an image's
+  data (upload, edit, regenerate; setting *Nieuwe uploads*) or with the button *Bestaande afbeeldingen lichter
+  maken* (REST `POST goede-hosting/v1/images/batch`, about 8 seconds a call, until all are done). Quality 80 by
+  default (50–95). A copy is kept only when it is smaller. GIF, WebP, AVIF and SVG are left alone. The copies are
+  not media items: the library shows each image once; its edit screen shows *WebP-kopie: 774 KB → 363 KB*.
+- **Originals are never changed** and keep their addresses (links in e-mails, Google Images).
+- **Visitors get the copies**: the filters `wp_get_attachment_image_src`, `wp_calculate_image_srcset` and
+  `wp_content_img_tag` (content, templates and template parts) put the `.webp` address in the page. Not in the
+  admin, the REST API (the editor keeps storing the original addresses), AJAX or `<head>` (social previews and schema
+  keep the JPEG). Filter `goede_hosting_images_serve_webp` (false: originals). Images that don't go through
+  WordPress (CSS backgrounds, theme files) stay as they are.
+- The way back: switch the module off (pages show the originals again at once), or *Alle WebP-kopieën verwijderen*.
+  A deleted image takes its copies with it. Nginx's page cache needs no clearing (Plesk keeps pages ~5 seconds).
+- The record per image is post meta `_goede_hosting_webp` (`files`: name → bytes before and after, 0 = not kept;
+  `error`). Needs GD or Imagick with WebP; without it the page says so and nothing is made.
+
 ## Footer blocks (always on)
 `includes/footer-blocks.php`, not a module (it can't be switched off in Modules). Both blocks render on the server,
 so the Site Editor shows them as the site does; the plugin's CSS only lays the icons out, the theme styles them.
@@ -431,7 +451,7 @@ so the Site Editor shows them as the site does; the plugin's CSS only lays the i
 ## Development
 WordPress Coding Standards + PHP 8.5 compatibility: `phpcs` in this folder (`phpcs.xml.dist`), `phpcbf` fixes spacing.
 Tests (no WordPress or build step needed): `php tests/php/run.php` for the pure SEO functions (templates, paths, the
-settings store, opening hours, import parsing) and `node --test tests/js/` for the analyzer. `tests/fixtures/` is
+settings store, opening hours, import parsing, image address swapping) and `node --test tests/js/` for the analyzer. `tests/fixtures/` is
 shared, so PHP and JS measure titles the same way. The plugin zip leaves `tests/` out.
 Release: bump `Version` in `goede-hosting.php` and `GOEDE_HOSTING_VERSION`, zip the folder as `goede-hosting/…` into
 `goede-hosting.zip`, and publish a GitHub Release `v<version>` with that asset.

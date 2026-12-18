@@ -31,6 +31,7 @@ require $seo . 'search-console/api.php';
 require $seo . 'settings.php';
 require $seo . 'sitemap.php';
 require dirname( __DIR__, 2 ) . '/includes/footer-blocks.php';
+require dirname( __DIR__, 2 ) . '/includes/images/lib.php';
 
 $failed = 0;
 $passed = 0;
@@ -316,6 +317,26 @@ check( 'image: size variant to the original', goede_hosting_seo_changes_original
 check( 'image: scaled to the original', goede_hosting_seo_changes_original_image( '/wp-content/uploads/foto-scaled.JPG' ), '/wp-content/uploads/foto.JPG' );
 check( 'parent path', array( goede_hosting_seo_changes_parent_path( '/a/b/' ), goede_hosting_seo_changes_parent_path( '/a/' ) ), array( '/a/', '/' ) );
 check( 'host: www and case ignored', goede_hosting_seo_changes_host( 'https://WWW.Chiropro.nl/' ), goede_hosting_seo_changes_host( 'https://chiropro.nl' ) );
+
+// --- Afbeeldingen (WebP copies) ------------------------------------------------
+check( 'images: copy name adds .webp', goede_hosting_images_copy_name( '/up/2026/11/foto-300x200.jpg' ), '/up/2026/11/foto-300x200.jpg.webp' );
+check( 'images: copy name keeps the query at the end', goede_hosting_images_copy_name( 'https://x.nl/a.jpg?v=2' ), 'https://x.nl/a.jpg.webp?v=2' );
+check( 'images: JPEG and PNG only', array_map( 'goede_hosting_images_mime_ok', array( 'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml' ) ), array( true, true, false, false, false ) );
+$gh_lookup = function ( $url ) {
+	return false !== strpos( $url, 'geen-kopie' ) ? '' : goede_hosting_images_copy_name( $url );
+};
+check(
+	'images: src and srcset swapped, data-src and others left alone',
+	goede_hosting_images_swap_tag( '<img data-src="/u/a.jpg" src="/u/a.jpg" srcset="/u/a-300x200.jpg 300w, /u/geen-kopie.jpg 600w" alt="a.jpg">', $gh_lookup ),
+	'<img data-src="/u/a.jpg" src="/u/a.jpg.webp" srcset="/u/a-300x200.jpg.webp 300w, /u/geen-kopie.jpg 600w" alt="a.jpg">'
+);
+check( 'images: single quotes', goede_hosting_images_swap_tag( "<img src='/u/b.png'>", $gh_lookup ), "<img src='/u/b.png.webp'>" );
+check(
+	'images: totals count copies and skipped files',
+	goede_hosting_images_totals( array( array( 'files' => array( 'a.jpg' => array( 1000, 300 ), 'a-150x150.jpg' => array( 100, 0 ) ) ), array( 'files' => array( 'b.png' => array( 500, 200 ) ) ), array() ) ),
+	array( 'from' => 1500, 'to' => 500, 'copies' => 2, 'skipped' => 1 )
+);
+
 
 echo "\n$passed passed, $failed failed\n";
 exit( $failed ? 1 : 0 );

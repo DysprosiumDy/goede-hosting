@@ -171,6 +171,16 @@ function goede_hosting_register_core_modules() {
 			'settings'    => 'options-general.php?page=goedehosting-bedrijfsgegevens',
 		)
 	);
+	goede_hosting_register_module(
+		'images',
+		array(
+			'label'       => __( 'Afbeeldingen', 'goede-hosting' ),
+			'description' => __( 'Geeft elke foto een lichtere WebP-kopie en toont die aan bezoekers; het origineel blijft ongewijzigd staan.', 'goede-hosting' ),
+			'file'        => 'images/module.php',
+			'settings'    => 'admin.php?page=goede-hosting-images',
+			'default'     => false,
+		)
+	);
 }
 add_action( 'goede_hosting_register_modules', 'goede_hosting_register_core_modules', 0 );
 
