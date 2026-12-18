@@ -46,14 +46,17 @@ function goede_hosting_images_swap_tag( $tag, $lookup ) {
 			if ( 'src' === strtolower( $m[2] ) ) {
 				$value = goede_hosting_images_swap_url( $m[4], $lookup );
 			} else {
-				$parts = array();
-				foreach ( explode( ',', $m[4] ) as $part ) {
-					$bits    = preg_split( '/\s+/', trim( $part ), 2 );
-					$parts[] = goede_hosting_images_swap_url( $bits[0], $lookup ) . ( isset( $bits[1] ) ? ' ' . $bits[1] : '' );
-				}
-				$value = implode( ', ', $parts );
+				// Candidates are separated by a comma and white space; an address itself may contain a comma
+				// (image services such as "…/w_300,h_200/a.jpg"), so a comma alone does not split.
+				$value = (string) preg_replace_callback(
+					'/(^|,\s+)(\S+)/',
+					function ( $c ) use ( $lookup ) {
+						return $c[1] . goede_hosting_images_swap_url( $c[2], $lookup );
+					},
+					$m[4]
+				);
 			}
-			return $m[1] . $m[2] . '=' . $m[3] . $value . $m[3];
+			return $value === $m[4] ? $m[0] : $m[1] . $m[2] . '=' . $m[3] . $value . $m[3];
 		},
 		(string) $tag
 	);
@@ -69,6 +72,27 @@ function goede_hosting_images_swap_tag( $tag, $lookup ) {
 function goede_hosting_images_swap_url( $url, $lookup ) {
 	$webp = '' === $url ? '' : (string) call_user_func( $lookup, $url );
 	return '' !== $webp ? $webp : $url;
+}
+
+/**
+ * Whether a file needs a (new) WebP copy, from its entry in the image's record.
+ *
+ * @param array|null $entry       The entry: array( bytes of the original, bytes of the copy or 0, mtime of the
+ *                                original ), or null when there is none.
+ * @param int        $size        Bytes of the original now.
+ * @param int        $mtime       Modification time of the original now.
+ * @param bool       $copy_exists Whether the copy is on disk.
+ * @return bool
+ */
+function goede_hosting_images_needs_copy( $entry, $size, $mtime, $copy_exists ) {
+	if ( ! is_array( $entry ) ) {
+		return true;
+	}
+	// The original was replaced under the same name (Enable Media Replace, regenerated sizes).
+	if ( (int) $entry[0] !== (int) $size || ( isset( $entry[2] ) && (int) $entry[2] !== (int) $mtime ) ) {
+		return true;
+	}
+	return ! empty( $entry[1] ) && ! $copy_exists;
 }
 
 /**

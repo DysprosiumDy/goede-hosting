@@ -3,29 +3,31 @@
  * Module Afbeeldingen: lighter images through WebP copies.
  *
  * - Every JPEG and PNG in the media library gets a WebP copy of each of its files (the full size and every
- *   size WordPress made), next to the original, when WordPress saves the image's data (upload, edit,
- *   regenerate). A copy is kept only when it is smaller than its original. Originals are never changed.
+ *   size WordPress made), next to the original. Originals are never changed. A copy is kept only when it is
+ *   smaller. New and changed images are converted shortly after WordPress saves their data (upload, edit,
+ *   regenerate), in a WP-Cron job, so an upload is not slower; Goede Hosting > Afbeeldingen converts the
+ *   existing images in batches, retries failed ones and can remove all copies.
+ * - An original that is replaced under the same name (other size or date) gets a new copy.
  * - Visitors get the copies: the addresses WordPress puts in the page (wp_get_attachment_image_src, srcset,
- *   <img> tags in content and templates) point to the .webp file. Not in the admin, the REST API (the editor
- *   would otherwise store WebP addresses in content) or the <head> (social media previews and schema keep the
- *   JPEG, which every platform reads).
- * - The record of an image (post meta _goede_hosting_webp) lists its copies with their sizes; Goede Hosting >
- *   Afbeeldingen makes copies of the existing images in batches and can remove them again.
- * - Switching the module off is the way back: the pages show the originals again at once; the copies stay
- *   on disk until they are removed on the module's page (while it is on).
+ *   <img> tags in content and templates) point to the .webp file, but only when the copy is really on disk
+ *   (a site moved without its .webp files shows the originals). Not in the admin, the REST API (the editor
+ *   would otherwise store WebP addresses in content), AJAX, cron, feeds (e-mail programs such as Outlook
+ *   can't show WebP) or the <head> (social previews and schema keep the JPEG).
+ * - Switching the module off is the way back: the pages show the originals again at once. Deleting an image
+ *   always deletes its copies (cleanup.php, also while the module is off).
  *
  * @package GoedeHosting
  */
 
 defined( 'ABSPATH' ) || exit;
 
-require_once __DIR__ . '/lib.php';
-
-/** Post meta with an image's record: v, q (quality), files (name => array( bytes before, bytes after )), error. */
-const GOEDE_HOSTING_IMAGES_META = '_goede_hosting_webp';
+require_once __DIR__ . '/cleanup.php';
 
 /** Option with the module's settings. */
 const GOEDE_HOSTING_IMAGES_OPTION = 'goede_hosting_images';
+
+/** Seconds after which an image that is still marked "busy" counts as failed (PHP stopped while converting it). */
+const GOEDE_HOSTING_IMAGES_BUSY = 600;
 
 /**
  * The module's settings: quality (WebP quality 50-95) and auto (new uploads get copies).
@@ -55,21 +57,23 @@ function goede_hosting_images_supported() {
 }
 
 /**
- * The record of an image (empty array when it has none yet).
+ * Whether a record is from a conversion that never finished (PHP stopped: memory, time).
  *
- * @param int $id Attachment ID.
- * @return array
+ * @param array $record Record.
+ * @return bool
  */
-function goede_hosting_images_record( $id ) {
-	$record = get_post_meta( (int) $id, GOEDE_HOSTING_IMAGES_META, true );
-	return is_array( $record ) ? $record : array();
+function goede_hosting_images_stalled( $record ) {
+	return ! empty( $record['busy'] ) && time() - (int) $record['busy'] > GOEDE_HOSTING_IMAGES_BUSY;
 }
 
 /**
- * Makes the missing WebP copies of an image: its full size and every size in its metadata.
+ * Makes the missing or outdated WebP copies of an image: its full size and every size in its metadata.
+ *
+ * The image is marked "busy" first, so an image that makes PHP stop (too large for the memory) is not picked
+ * again and again by the batches: it shows as failed and can be retried.
  *
  * @param int        $id   Attachment ID.
- * @param array|null $meta The image's metadata (when WordPress is saving it), or null to read it.
+ * @param array|null $meta The image's metadata, or null to read it.
  * @return array|WP_Error|null The record, an error when the server can't make WebP, or null for a file
  *                             that isn't a JPEG or PNG.
  */
@@ -81,51 +85,67 @@ function goede_hosting_images_convert( $id, $meta = null ) {
 	if ( ! goede_hosting_images_supported() ) {
 		return new WP_Error( 'goede_hosting_images_no_webp', __( 'Deze server kan geen WebP-bestanden maken.', 'goede-hosting' ) );
 	}
-	$file = get_attached_file( $id );
+	$file = get_attached_file( $id, true );
 	$meta = is_array( $meta ) ? $meta : wp_get_attachment_metadata( $id );
 	$meta = is_array( $meta ) ? $meta : array();
+	$dir  = goede_hosting_images_dir( $id );
 
 	$names = $file ? array( wp_basename( $file ) ) : array();
 	foreach ( (array) ( $meta['sizes'] ?? array() ) as $size ) {
 		if ( ! empty( $size['file'] ) && ( empty( $size['mime-type'] ) || goede_hosting_images_mime_ok( $size['mime-type'] ) ) ) {
-			$names[] = $size['file'];
+			$names[] = wp_basename( (string) $size['file'] );
 		}
 	}
+	$names = array_values( array_unique( $names ) );
 
-	$record  = goede_hosting_images_record( $id );
-	$quality = goede_hosting_images_settings()['quality'];
-	$files   = (array) ( $record['files'] ?? array() );
-	$changed = empty( $record );
-	$dir     = $file ? dirname( $file ) : '';
-	$error   = '';
-	foreach ( array_unique( $names ) as $name ) {
+	$record = goede_hosting_images_record( $id );
+	$files  = (array) ( $record['files'] ?? array() );
+	$old    = (array) ( $record['old'] ?? array() );
+	// Files of an earlier version of the image (edited in WordPress): their copies stay for old links in content,
+	// but they no longer count.
+	foreach ( array_diff( array_keys( $files ), $names ) as $gone ) {
+		$old[ $gone ] = $files[ $gone ];
+		unset( $files[ $gone ] );
+	}
+	$record = array(
+		'v'     => 2,
+		'q'     => goede_hosting_images_settings()['quality'],
+		'files' => $files,
+		'old'   => $old,
+		'error' => '',
+	);
+	if ( '' === $dir || ! $file ) {
+		$record['error'] = __( 'Het bestand van deze afbeelding ontbreekt.', 'goede-hosting' );
+		update_post_meta( $id, GOEDE_HOSTING_IMAGES_META, $record );
+		return $record;
+	}
+	update_post_meta( $id, GOEDE_HOSTING_IMAGES_META, array_merge( $record, array( 'busy' => time() ) ) );
+
+	$missing = array();
+	foreach ( $names as $name ) {
 		$source = $dir . '/' . $name;
-		if ( isset( $files[ $name ] ) && ( empty( $files[ $name ][1] ) || file_exists( goede_hosting_images_copy_name( $source ) ) ) ) {
-			continue; // Done before (a copy, or a WebP that wasn't smaller).
-		}
 		if ( ! file_exists( $source ) ) {
+			$missing[] = $name;
 			continue;
 		}
-		$made = goede_hosting_images_make_copy( $source, $quality );
+		$copy  = goede_hosting_images_copy_name( $source );
+		$entry = $files[ $name ] ?? null;
+		if ( ! goede_hosting_images_needs_copy( $entry, (int) filesize( $source ), (int) filemtime( $source ), file_exists( $copy ) ) ) {
+			continue;
+		}
+		$made = goede_hosting_images_make_copy( $source, $record['q'], null !== $entry || isset( $old[ $name ] ) );
 		if ( is_wp_error( $made ) ) {
-			$error = $made->get_error_message();
+			$record['error'] = $made->get_error_message();
 			continue;
 		}
 		$files[ $name ] = $made;
-		$changed        = true;
 	}
-	if ( ( $record['error'] ?? '' ) !== $error ) {
-		$changed = true;
+	if ( $missing && '' === $record['error'] ) {
+		/* translators: %s: file names. */
+		$record['error'] = sprintf( __( 'Bestand ontbreekt: %s', 'goede-hosting' ), implode( ', ', $missing ) );
 	}
-	$record = array(
-		'v'     => 1,
-		'q'     => $quality,
-		'files' => $files,
-		'error' => $error,
-	);
-	if ( $changed ) {
-		update_post_meta( $id, GOEDE_HOSTING_IMAGES_META, $record );
-	}
+	$record['files'] = $files;
+	update_post_meta( $id, GOEDE_HOSTING_IMAGES_META, $record );
 	return $record;
 }
 
@@ -134,17 +154,23 @@ function goede_hosting_images_convert( $id, $meta = null ) {
  *
  * @param string $source  Path of the original.
  * @param int    $quality WebP quality.
- * @return array|WP_Error array( bytes of the original, bytes of the copy or 0 when none was kept ).
+ * @param bool   $ours    Whether a file at the copy's name would be an earlier copy of this image (otherwise an
+ *                        existing file there belongs to someone else and is left alone).
+ * @return array|WP_Error array( bytes of the original, bytes of the copy or 0 when none was kept, mtime ).
  */
-function goede_hosting_images_make_copy( $source, $quality ) {
+function goede_hosting_images_make_copy( $source, $quality, $ours = false ) {
+	$target = goede_hosting_images_copy_name( $source );
+	if ( ! $ours && file_exists( $target ) ) {
+		/* translators: %s: file name. */
+		return new WP_Error( 'goede_hosting_images_taken', sprintf( __( 'Er staat al een ander bestand met de naam %s.', 'goede-hosting' ), wp_basename( $target ) ) );
+	}
 	$editor = wp_get_image_editor( $source, array( 'output_mime_type' => 'image/webp' ) );
 	if ( is_wp_error( $editor ) ) {
 		return $editor;
 	}
 	$editor->maybe_exif_rotate(); // A photo straight from a camera may be stored on its side; WebP keeps no EXIF.
 	$editor->set_quality( $quality );
-	$target = goede_hosting_images_copy_name( $source );
-	$saved  = $editor->save( $target, 'image/webp' );
+	$saved = $editor->save( $target, 'image/webp' );
 	if ( is_wp_error( $saved ) ) {
 		return $saved;
 	}
@@ -159,68 +185,53 @@ function goede_hosting_images_make_copy( $source, $quality ) {
 		wp_delete_file( $target );
 		$to = 0;
 	}
-	return array( $from, $to );
+	return array( $from, $to, (int) filemtime( $source ) );
 }
 
 /**
- * Removes the WebP copies of an image and its record.
- *
- * @param int $id Attachment ID.
- */
-function goede_hosting_images_remove( $id ) {
-	$id     = (int) $id;
-	$record = goede_hosting_images_record( $id );
-	$file   = get_attached_file( $id, true );
-	if ( $file ) {
-		foreach ( array_keys( (array) ( $record['files'] ?? array() ) ) as $name ) {
-			$copy = goede_hosting_images_copy_name( dirname( $file ) . '/' . wp_basename( $name ) );
-			if ( file_exists( $copy ) ) {
-				wp_delete_file( $copy );
-			}
-		}
-	}
-	delete_post_meta( $id, GOEDE_HOSTING_IMAGES_META );
-}
-
-/**
- * New and changed images: copies of their files, when WordPress saves their data (upload, edit, regenerate).
- * Runs again for each size during an upload; files that have a copy are skipped.
+ * New and changed images: their conversion is planned shortly after WordPress saves their data (upload, edit,
+ * regenerate), in a WP-Cron job, so uploading stays as fast as without this module. Runs several times
+ * during one upload; the job is planned once.
  *
  * @param array $data The image's metadata.
  * @param int   $id   Attachment ID.
  * @return array The metadata, unchanged.
  */
 function goede_hosting_images_on_save( $data, $id ) {
-	if ( is_array( $data ) && goede_hosting_images_settings()['auto'] && goede_hosting_images_supported()
-		&& goede_hosting_images_mime_ok( get_post_mime_type( (int) $id ) ) ) {
-		goede_hosting_images_convert( (int) $id, $data );
+	$id = (int) $id;
+	if ( is_array( $data ) && goede_hosting_images_settings()['auto'] && goede_hosting_images_mime_ok( get_post_mime_type( $id ) )
+		&& ! wp_next_scheduled( 'goede_hosting_images_convert_later', array( $id ) ) ) {
+		wp_schedule_single_event( time() + 30, 'goede_hosting_images_convert_later', array( $id ) );
 	}
 	return $data;
 }
 add_filter( 'wp_update_attachment_metadata', 'goede_hosting_images_on_save', 20, 2 );
 
 /**
- * A deleted image takes its copies with it.
+ * The cron job: converts one image.
  *
  * @param int $id Attachment ID.
  */
-function goede_hosting_images_on_delete( $id ) {
-	if ( goede_hosting_images_record( $id ) ) {
-		goede_hosting_images_remove( $id );
+function goede_hosting_images_convert_later( $id ) {
+	if ( get_post( (int) $id ) && goede_hosting_images_supported() ) {
+		goede_hosting_images_convert( (int) $id );
 	}
 }
-add_action( 'delete_attachment', 'goede_hosting_images_on_delete' );
+add_action( 'goede_hosting_images_convert_later', 'goede_hosting_images_convert_later' );
 
 // --- Serving the copies ------------------------------------------------------------------------------------------
 
 /**
  * Whether addresses are swapped for WebP in this request: on pages for visitors, not in the admin, the REST
- * API, AJAX or the <head>. Filter goede_hosting_images_serve_webp (false: keep the originals).
+ * API, AJAX, cron, feeds or the <head>. Filter goede_hosting_images_serve_webp (false: keep the originals).
  *
  * @return bool
  */
 function goede_hosting_images_serving() {
-	if ( is_admin() || wp_doing_ajax() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || wp_is_json_request() || doing_action( 'wp_head' ) ) {
+	if ( is_admin() || wp_doing_ajax() || wp_doing_cron() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || wp_is_json_request() || doing_action( 'wp_head' ) ) {
+		return false;
+	}
+	if ( isset( $GLOBALS['wp_query'] ) && is_feed() ) {
 		return false;
 	}
 	return (bool) apply_filters( 'goede_hosting_images_serve_webp', true );
@@ -236,15 +247,10 @@ function goede_hosting_images_serving() {
 function goede_hosting_images_webp_url( $url, $id = 0 ) {
 	static $copies = array();
 	static $found  = array();
-	$name          = wp_basename( (string) strtok( (string) $url, '?#' ) );
+	$name          = wp_basename( (string) wp_parse_url( (string) $url, PHP_URL_PATH ) );
 	if ( $id > 0 ) {
 		if ( ! isset( $copies[ $id ] ) ) {
-			$copies[ $id ] = array();
-			foreach ( (array) ( goede_hosting_images_record( $id )['files'] ?? array() ) as $file => $sizes ) {
-				if ( ! empty( $sizes[1] ) ) {
-					$copies[ $id ][ $file ] = true;
-				}
-			}
+			$copies[ $id ] = goede_hosting_images_copies( $id );
 		}
 		return isset( $copies[ $id ][ $name ] ) ? goede_hosting_images_copy_name( $url ) : '';
 	}
@@ -258,6 +264,29 @@ function goede_hosting_images_webp_url( $url, $id = 0 ) {
 			? goede_hosting_images_copy_name( $url ) : '';
 	}
 	return $found[ $url ];
+}
+
+/**
+ * The files of an image that have a copy (name => true). Empty when the copy of its full size is not on disk:
+ * a site that was moved or restored without its .webp files keeps showing the originals.
+ *
+ * @param int $id Attachment ID.
+ * @return array
+ */
+function goede_hosting_images_copies( $id ) {
+	$record = goede_hosting_images_record( $id );
+	$names  = array();
+	foreach ( array_merge( (array) ( $record['old'] ?? array() ), (array) ( $record['files'] ?? array() ) ) as $file => $sizes ) {
+		if ( ! empty( $sizes[1] ) ) {
+			$names[ $file ] = true;
+		}
+	}
+	if ( ! $names ) {
+		return array();
+	}
+	$file  = (string) get_attached_file( $id, true );
+	$check = isset( $names[ wp_basename( $file ) ] ) ? $file : dirname( $file ) . '/' . array_key_first( $names );
+	return '' !== $file && file_exists( goede_hosting_images_copy_name( $check ) ) ? $names : array();
 }
 
 /**
@@ -313,16 +342,35 @@ function goede_hosting_images_filter_tag( $tag, $context, $id ) {
 }
 add_filter( 'wp_content_img_tag', 'goede_hosting_images_filter_tag', 20, 3 );
 
+/**
+ * Filter wp_image_src_get_dimensions: WordPress finds an image's size by its exact file name; a .webp address
+ * (handed out by this module, e.g. put in a template by a theme) is looked up as its original, so the tag still
+ * gets its width, height and srcset.
+ *
+ * @param array|false $dimensions Width and height, or false.
+ * @param string      $image_src  The address.
+ * @param array       $image_meta The image's metadata.
+ * @param int         $id         Attachment ID.
+ * @return array|false
+ */
+function goede_hosting_images_filter_dimensions( $dimensions, $image_src, $image_meta, $id ) {
+	if ( false === $dimensions && preg_match( '/\.(jpe?g|png)\.webp(?:[?#].*)?$/i', (string) $image_src ) ) {
+		$original = (string) preg_replace( '/\.webp(?=[?#]|$)/i', '', (string) $image_src, 1 );
+		return wp_image_src_get_dimensions( $original, $image_meta, $id );
+	}
+	return $dimensions;
+}
+add_filter( 'wp_image_src_get_dimensions', 'goede_hosting_images_filter_dimensions', 10, 4 );
+
 // --- Batches (the module's page) ---------------------------------------------------------------------------------
 
 /**
- * IDs of JPEG and PNG images, with or without a record.
+ * IDs of JPEG and PNG images without a record (never converted), newest first.
  *
- * @param bool $with  True: with a record; false: without one.
- * @param int  $limit How many (-1: all).
+ * @param int $limit How many.
  * @return int[]
  */
-function goede_hosting_images_ids( $with, $limit = -1 ) {
+function goede_hosting_images_todo( $limit ) {
 	return array_map(
 		'intval',
 		get_posts(
@@ -339,7 +387,7 @@ function goede_hosting_images_ids( $with, $limit = -1 ) {
 				'meta_query'       => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- the module's own page, in batches.
 					array(
 						'key'     => GOEDE_HOSTING_IMAGES_META,
-						'compare' => $with ? 'EXISTS' : 'NOT EXISTS',
+						'compare' => 'NOT EXISTS',
 					),
 				),
 			)
@@ -348,35 +396,64 @@ function goede_hosting_images_ids( $with, $limit = -1 ) {
 }
 
 /**
+ * All records, in one query (only this module's meta rows).
+ *
+ * @return array Attachment ID => record.
+ */
+function goede_hosting_images_all_records() {
+	global $wpdb;
+	$rows    = $wpdb->get_results( $wpdb->prepare( "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s", GOEDE_HOSTING_IMAGES_META ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one light query for the module's own page.
+	$records = array();
+	foreach ( (array) $rows as $row ) {
+		$record = maybe_unserialize( $row['meta_value'] );
+		if ( is_array( $record ) ) {
+			$records[ (int) $row['post_id'] ] = $record;
+		}
+	}
+	return $records;
+}
+
+/**
+ * IDs of images whose conversion failed or never finished.
+ *
+ * @param array|null $records All records, or null to read them.
+ * @return int[]
+ */
+function goede_hosting_images_failed( $records = null ) {
+	$ids = array();
+	foreach ( null === $records ? goede_hosting_images_all_records() : $records as $id => $record ) {
+		if ( '' !== (string) ( $record['error'] ?? '' ) || goede_hosting_images_stalled( $record ) ) {
+			$ids[] = (int) $id;
+		}
+	}
+	return $ids;
+}
+
+/**
  * The numbers for the module's page: images, done, to do, errors and the bytes saved.
  *
  * @return array
  */
 function goede_hosting_images_status() {
-	$done = goede_hosting_images_ids( true );
-	$todo = count( goede_hosting_images_ids( false ) );
-	update_meta_cache( 'post', $done );
-	$records = array();
-	$errors  = 0;
-	foreach ( $done as $id ) {
-		$records[] = goede_hosting_images_record( $id );
-		$errors   += '' !== ( end( $records )['error'] ?? '' ) ? 1 : 0;
-	}
+	global $wpdb;
+	$images  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_mime_type IN ('image/jpeg', 'image/png')" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a count for the module's own page.
+	$records = goede_hosting_images_all_records();
 	return array_merge(
 		goede_hosting_images_totals( $records ),
 		array(
-			'images' => count( $done ) + $todo,
-			'done'   => count( $done ),
-			'todo'   => $todo,
-			'errors' => $errors,
+			'images' => $images,
+			'done'   => count( $records ),
+			'todo'   => max( 0, $images - count( $records ) ),
+			'errors' => count( goede_hosting_images_failed( $records ) ),
 		)
 	);
 }
 
 /**
  * REST route for the batches: POST goede-hosting/v1/images/batch with action "convert" (make copies for the
- * next images without a record) or "remove" (remove copies and records). Each call stops after a few
- * seconds, so a shared server isn't strained; the page calls it until nothing is left.
+ * next images without a record), "retry" (images whose conversion failed) or "remove" (remove copies and
+ * records). Each call stops after a few seconds, so a shared server isn't strained; the page calls it until
+ * nothing is left, with a pause in between.
  */
 function goede_hosting_images_routes() {
 	register_rest_route(
@@ -388,8 +465,13 @@ function goede_hosting_images_routes() {
 			'args'                => array(
 				'action' => array(
 					'type'     => 'string',
-					'enum'     => array( 'convert', 'remove' ),
+					'enum'     => array( 'convert', 'retry', 'remove' ),
 					'required' => true,
+				),
+				'skip'   => array(
+					'type'    => 'array',
+					'items'   => array( 'type' => 'integer' ),
+					'default' => array(),
 				),
 			),
 			'callback'            => 'goede_hosting_images_batch',
@@ -401,20 +483,28 @@ add_action( 'rest_api_init', 'goede_hosting_images_routes' );
 /**
  * One batch (see goede_hosting_images_routes()).
  *
- * @param WP_REST_Request $request The request.
+ * @param WP_REST_Request $request The request: action, and for "retry" the IDs already tried in this run (skip).
  * @return WP_REST_Response|WP_Error
  */
 function goede_hosting_images_batch( $request ) {
-	$remove = 'remove' === $request['action'];
-	if ( ! $remove && ! goede_hosting_images_supported() ) {
+	$action = (string) $request['action'];
+	if ( 'remove' !== $action && ! goede_hosting_images_supported() ) {
 		return new WP_Error( 'goede_hosting_images_no_webp', __( 'Deze server kan geen WebP-bestanden maken.', 'goede-hosting' ), array( 'status' => 400 ) );
+	}
+	$skip = array_map( 'intval', (array) $request['skip'] );
+	if ( 'remove' === $action ) {
+		$ids = array_slice( array_keys( goede_hosting_images_all_records() ), 0, 50 );
+	} elseif ( 'retry' === $action ) {
+		$ids = array_values( array_diff( goede_hosting_images_failed(), $skip ) );
+	} else {
+		$ids = goede_hosting_images_todo( 10 );
 	}
 	$start  = microtime( true );
 	$errors = array();
-	$count  = 0;
-	foreach ( goede_hosting_images_ids( $remove, $remove ? 50 : 10 ) as $id ) {
-		if ( $remove ) {
-			goede_hosting_images_remove( $id );
+	$done   = array();
+	foreach ( $ids as $id ) {
+		if ( 'remove' === $action ) {
+			goede_hosting_images_delete_copies( $id );
 		} else {
 			$record = goede_hosting_images_convert( $id );
 			if ( is_wp_error( $record ) ) {
@@ -424,15 +514,22 @@ function goede_hosting_images_batch( $request ) {
 				$errors[] = get_the_title( $id ) . ': ' . $record['error'];
 			}
 		}
-		++$count;
+		$done[] = $id;
 		if ( microtime( true ) - $start > 8 ) {
 			break;
 		}
 	}
-	$left = count( goede_hosting_images_ids( $remove ) );
+	if ( 'remove' === $action ) {
+		$left = count( goede_hosting_images_all_records() );
+	} elseif ( 'retry' === $action ) {
+		$left = count( array_diff( goede_hosting_images_failed(), $skip, $done ) );
+	} else {
+		$left = goede_hosting_images_status()['todo'];
+	}
 	return rest_ensure_response(
 		array(
-			'handled' => $count,
+			'handled' => count( $done ),
+			'ids'     => $done,
 			'left'    => $left,
 			'errors'  => $errors,
 		)

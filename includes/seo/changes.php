@@ -62,21 +62,37 @@ function goede_hosting_seo_changes_meta_key( $type ) {
 }
 
 /**
- * A path on the site, from a path or a full URL: always starts with "/", no query.
+ * A path on the site, from a path or a full URL: always starts with "/", relative to the site (a site in a
+ * subfolder: the folder is left out of a full URL), without query unless asked.
  *
- * @param string $path Path or URL.
+ * @param string $path       Path or URL.
+ * @param bool   $keep_query Keep "?…" (redirects).
  * @return string '' when empty.
  */
-function goede_hosting_seo_changes_path( $path ) {
+function goede_hosting_seo_changes_path( $path, $keep_query = false ) {
 	$path = trim( (string) $path );
 	if ( '' === $path ) {
 		return '';
 	}
 	if ( preg_match( '#^https?://#i', $path ) ) {
-		$path = (string) preg_replace( '#^https?://[^/]+#i', '', $path );
+		$query = (string) wp_parse_url( $path, PHP_URL_QUERY );
+		$path  = (string) wp_parse_url( $path, PHP_URL_PATH ) . ( '' !== $query ? '?' . $query : '' );
+		$base  = untrailingslashit( (string) wp_parse_url( home_url(), PHP_URL_PATH ) );
+		if ( '' !== $base && ( $path === $base || 0 === strpos( $path, $base . '/' ) || 0 === strpos( $path, $base . '?' ) ) ) {
+			$path = substr( $path, strlen( $base ) );
+		}
 	}
-	$path = (string) preg_replace( '/[?#].*$/', '', $path );
+	$path = (string) preg_replace( $keep_query ? '/#.*$/' : '/[?#].*$/', '', $path );
 	return '/' . ltrim( $path, '/' );
+}
+
+/**
+ * The redirect codes a change file may use.
+ *
+ * @return int[]
+ */
+function goede_hosting_seo_changes_redirect_codes() {
+	return function_exists( 'goede_hosting_redirect_codes' ) ? array_keys( goede_hosting_redirect_codes() ) : array( 301, 302, 307, 410 );
 }
 
 /**
@@ -175,17 +191,28 @@ function goede_hosting_seo_changes_normalise( $raw, $index ) {
 				$change['new']     = trim( $str( 'new' ) );
 				$change['has_old'] = array_key_exists( 'old', $raw );
 				$change['old']     = trim( $str( 'old' ) );
+				if ( '' === $change['new'] ) {
+					// A draft lists images without alt text with "new" still empty: never clear an alt text.
+					$change['error'] = __( 'De alt-tekst is nog niet ingevuld.', 'goede-hosting' );
+				}
 			}
 			break;
 		case 'redirect':
-			if ( $need( array( 'from', 'to' ) ) ) {
-				$code              = (int) ( $raw['code'] ?? 301 );
-				$change['from']    = goede_hosting_seo_changes_path( $str( 'from' ) );
-				$change['to']      = preg_match( '#^https?://#i', $str( 'to' ) ) ? trim( $str( 'to' ) ) : goede_hosting_seo_changes_path( $str( 'to' ) );
-				$change['code']    = in_array( $code, array( 301, 302, 307, 308 ), true ) ? $code : 301;
+			$code = (int) ( $raw['code'] ?? 301 );
+			if ( $need( 410 === $code ? array( 'from' ) : array( 'from', 'to' ) ) ) {
+				$from           = goede_hosting_seo_changes_path( $str( 'from' ), true );
+				$change['from'] = function_exists( 'goede_hosting_redirect_normalize' ) ? goede_hosting_redirect_normalize( $from ) : $from;
+				$to             = trim( $str( 'to' ) );
+				$external       = preg_match( '#^https?://#i', $to ) && goede_hosting_seo_changes_host( $to ) !== goede_hosting_seo_changes_host( home_url() );
+				$change['to']   = 410 === $code ? '' : ( $external ? $to : goede_hosting_seo_changes_path( $to, true ) );
+				$change['code'] = $code;
+				// The old target ('' = no redirect yet), in the form the site stores it.
 				$change['has_old'] = array_key_exists( 'old', $raw );
 				$change['old']     = trim( $str( 'old' ) );
-				if ( '/' === $change['from'] ) {
+				if ( ! in_array( $code, goede_hosting_seo_changes_redirect_codes(), true ) ) {
+					/* translators: %d: the code in the file. */
+					$change['error'] = sprintf( __( 'Onbekende code voor een doorverwijzing: %d.', 'goede-hosting' ), $code );
+				} elseif ( '/' === $change['from'] ) {
 					$change['error'] = __( 'De voorpagina kan niet worden doorverwezen.', 'goede-hosting' );
 				}
 			}
@@ -314,7 +341,28 @@ function goede_hosting_seo_changes_replace( $content, $search, $replacement ) {
 	if ( goede_hosting_seo_changes_block_names( $after ) !== goede_hosting_seo_changes_block_names( $content ) || substr_count( $after, '<!--' ) !== substr_count( $content, '<!--' ) ) {
 		return new WP_Error( 'blocks', __( 'Deze vervanging zou de blokken van de pagina veranderen.', 'goede-hosting' ) );
 	}
+	if ( goede_hosting_seo_changes_bad_attributes( $after ) > goede_hosting_seo_changes_bad_attributes( $content ) ) {
+		return new WP_Error( 'attributes', __( 'Deze vervanging zou de instellingen van een blok onleesbaar maken (ongeldige JSON).', 'goede-hosting' ) );
+	}
 	return $after;
+}
+
+/**
+ * How many blocks in markup have attributes that are not valid JSON. WordPress
+ * escapes "--" inside attributes, so the JSON of a block comment ends at its "-->".
+ *
+ * @param string $content Block markup.
+ * @return int
+ */
+function goede_hosting_seo_changes_bad_attributes( $content ) {
+	preg_match_all( '#<!--\s+wp:[a-z0-9-]+(?:/[a-z0-9-]+)?\s+(\{.*?\})\s+/?-->#s', (string) $content, $m );
+	$bad = 0;
+	foreach ( $m[1] as $json ) {
+		if ( ! is_array( json_decode( $json, true ) ) ) {
+			++$bad;
+		}
+	}
+	return $bad;
 }
 
 /**
@@ -353,14 +401,27 @@ function goede_hosting_seo_changes_token_files( $content ) {
 }
 
 /**
- * The original image path for an image URL path: without a size suffix
- * ("-300x200") or "-scaled".
+ * The original image path for an image URL path: without the ".webp" of a WebP
+ * copy (module Afbeeldingen: "foto.jpg.webp"), a size suffix ("-300x200") or "-scaled".
  *
  * @param string $path Path of an image file.
  * @return string
  */
 function goede_hosting_seo_changes_original_image( $path ) {
-	return (string) preg_replace( '/-(?:\d+x\d+|scaled)(\.[a-z0-9]+)$/i', '$1', (string) $path );
+	$path = (string) preg_replace( '/(\.(?:jpe?g|png|gif))\.webp$/i', '$1', (string) $path );
+	return (string) preg_replace( '/-(?:\d+x\d+|scaled)(\.[a-z0-9]+)$/i', '$1', $path );
+}
+
+/**
+ * The paths an image may be stored under, most likely first: as given, the
+ * original, and the original's "-scaled" version (uploads over 2560 px).
+ *
+ * @param string $path Path of an image file.
+ * @return string[]
+ */
+function goede_hosting_seo_changes_image_paths( $path ) {
+	$original = goede_hosting_seo_changes_original_image( $path );
+	return array_values( array_unique( array( (string) $path, $original, (string) preg_replace( '/(\.[a-z0-9]+)$/i', '-scaled$1', $original ) ) ) );
 }
 
 /**
@@ -417,7 +478,7 @@ function goede_hosting_seo_changes_post_types() {
  * @return int 0 when not found.
  */
 function goede_hosting_seo_changes_find_image( $path ) {
-	foreach ( array_unique( array( $path, goede_hosting_seo_changes_original_image( $path ) ) ) as $try ) {
+	foreach ( goede_hosting_seo_changes_image_paths( $path ) as $try ) {
 		$id = (int) attachment_url_to_postid( home_url( $try ) );
 		if ( $id ) {
 			return $id;
@@ -462,7 +523,7 @@ function goede_hosting_seo_changes_media_map( $media ) {
  * The current redirect for an address.
  *
  * @param string $from Path.
- * @return array|null Row (id, target, code) or null.
+ * @return array|null Row (id, target, code, note) or null.
  */
 function goede_hosting_seo_changes_redirect_row( $from ) {
 	global $wpdb;
@@ -471,11 +532,12 @@ function goede_hosting_seo_changes_redirect_row( $from ) {
 		return null;
 	}
 	$t   = goede_hosting_redirect_tables();
-	$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, target, code FROM {$t['redirects']} WHERE id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table.
+	$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, target, code, note FROM {$t['redirects']} WHERE id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- own table.
 	return $row ? array(
 		'id'     => (int) $row['id'],
 		'target' => (string) $row['target'],
 		'code'   => (int) $row['code'],
+		'note'   => (string) $row['note'],
 	) : null;
 }
 
@@ -541,10 +603,13 @@ function goede_hosting_seo_changes_check_one( $change, $map, $planned ) {
 			if ( ! $post ) {
 				return $blocked( __( 'Pagina niet gevonden.', 'goede-hosting' ) );
 			}
-			$value             = get_post_meta( $post->ID, goede_hosting_seo_changes_meta_key( $change['type'] ), true );
+			$key               = goede_hosting_seo_changes_meta_key( $change['type'] );
+			$value             = get_post_meta( $post->ID, $key, true );
 			$change['target']  = $post->ID;
 			$change['current'] = 'noindex' === $change['type'] ? (bool) $value : (string) $value;
-			$change['status']  = goede_hosting_seo_changes_field_status( $change['current'], $change );
+			// Compared as the site would store it, so a value the sanitiser changes still counts as done.
+			$clean            = 'noindex' === $change['type'] ? $change['new'] : (string) call_user_func( goede_hosting_seo_sanitizer( $key ), $change['new'] );
+			$change['status'] = goede_hosting_seo_changes_field_status( $change['current'], array_merge( $change, array( 'new' => $clean ) ) );
 			return $change;
 
 		case 'alt':
@@ -554,7 +619,7 @@ function goede_hosting_seo_changes_check_one( $change, $map, $planned ) {
 			}
 			$change['target']  = $id;
 			$change['current'] = (string) get_post_meta( $id, '_wp_attachment_image_alt', true );
-			$change['status']  = goede_hosting_seo_changes_field_status( $change['current'], $change );
+			$change['status']  = goede_hosting_seo_changes_field_status( $change['current'], array_merge( $change, array( 'new' => sanitize_text_field( $change['new'] ) ) ) );
 			return $change;
 
 		case 'redirect':
@@ -576,6 +641,10 @@ function goede_hosting_seo_changes_check_one( $change, $map, $planned ) {
 			}
 			$change['target'] = $post->ID;
 			if ( 'replace' === $change['type'] ) {
+				if ( goede_hosting_seo_changes_logged( $change, sha1( $post->post_content ) ) ) {
+					$change['status'] = 'done'; // Also for a deletion (empty "new"), which leaves nothing to find.
+					return $change;
+				}
 				list( $change['status'], $change['reason'] ) = goede_hosting_seo_changes_replace_status( $post->post_content, $change['old'], $change['new'] );
 				return $change;
 			}
@@ -689,15 +758,15 @@ function goede_hosting_seo_changes_subject( $change ) {
 /**
  * Applies the chosen changes, in file order, and logs them.
  *
- * Changes are checked again first: a ready change is applied when chosen, a
- * conflict only when also confirmed ($force); anything else is skipped.
+ * Changes are checked again first: a ready change is applied when chosen, and so is a
+ * conflict (it is only ticked on purpose); anything else is skipped. The log entry is
+ * written after every applied change, so a run that stops halfway can still be undone.
  *
  * @param array    $file   Parsed file.
  * @param string[] $chosen IDs of the changes to apply.
- * @param string[] $force  IDs of conflicts that may be applied anyway.
  * @return array{applied: array, skipped: array, failed: array, log: string} Change IDs with why, and the log ID.
  */
-function goede_hosting_seo_changes_apply( $file, $chosen, $force ) {
+function goede_hosting_seo_changes_apply( $file, $chosen ) {
 	$map    = goede_hosting_seo_changes_media_map( $file['media'] );
 	$result = array(
 		'applied' => array(),
@@ -705,15 +774,32 @@ function goede_hosting_seo_changes_apply( $file, $chosen, $force ) {
 		'failed'  => array(),
 		'log'     => '',
 	);
-	$items  = array();
+	$entry  = null;
+	$seen   = array();
 	foreach ( $file['changes'] as $change ) {
-		if ( ! in_array( $change['id'], $chosen, true ) ) {
+		if ( ! in_array( $change['id'], $chosen, true ) || isset( $seen[ $change['id'] ] ) ) {
+			continue;
+		}
+		$seen[ $change['id'] ] = true;
+		if ( ! empty( $change['error'] ) ) {
+			$result['skipped'][ $change['id'] ] = $change['error'];
 			continue;
 		}
 		// Checked again now: an earlier change in this run (a new parent page) may have changed things.
-		$checked = goede_hosting_seo_changes_check( array_merge( $file, array( 'changes' => array( $change ) ) ) )[0];
-		$ok      = 'ready' === $checked['status'] || ( 'conflict' === $checked['status'] && in_array( $change['id'], $force, true ) );
-		if ( ! $ok ) {
+		$checked = goede_hosting_seo_changes_check_one(
+			array_merge(
+				$change,
+				array(
+					'status'  => 'ready',
+					'reason'  => '',
+					'current' => '',
+					'target'  => 0,
+				)
+			),
+			$map,
+			array()
+		);
+		if ( ! in_array( $checked['status'], array( 'ready', 'conflict' ), true ) ) {
 			$result['skipped'][ $change['id'] ] = '' !== $checked['reason'] ? $checked['reason'] : $checked['status'];
 			continue;
 		}
@@ -722,28 +808,43 @@ function goede_hosting_seo_changes_apply( $file, $chosen, $force ) {
 			$result['failed'][ $change['id'] ] = $item->get_error_message();
 			continue;
 		}
-		$items[]             = $item;
 		$result['applied'][] = $change['id'];
-	}
-	if ( $items ) {
-		$user          = wp_get_current_user();
-		$id            = gmdate( 'YmdHis' ) . '-' . wp_generate_password( 6, false, false );
-		$result['log'] = $id;
-		$log           = goede_hosting_seo_changes_log();
-		array_unshift(
-			$log,
-			array(
-				'id'    => $id,
-				'date'  => gmdate( 'c' ),
-				'user'  => $user ? (string) $user->user_login : '',
-				'title' => $file['title'],
-				'site'  => $file['site'],
-				'items' => $items,
-			)
-		);
-		goede_hosting_seo_changes_save_log( $log );
+		$entry               = goede_hosting_seo_changes_log_item( $entry, $file, $item );
+		$result['log']       = $entry['id'];
 	}
 	return $result;
+}
+
+/**
+ * Adds an applied change to the log, starting the run's entry on the first one.
+ *
+ * @param array|null $entry The run's entry so far, or null.
+ * @param array      $file  Parsed file.
+ * @param array      $item  Log item.
+ * @return array The entry.
+ */
+function goede_hosting_seo_changes_log_item( $entry, $file, $item ) {
+	$log = goede_hosting_seo_changes_log();
+	if ( null === $entry ) {
+		$user  = wp_get_current_user();
+		$entry = array(
+			'id'    => gmdate( 'YmdHis' ) . '-' . wp_generate_password( 6, false, false ),
+			'date'  => gmdate( 'c' ),
+			'user'  => $user ? (string) $user->user_login : '',
+			'title' => $file['title'],
+			'site'  => $file['site'],
+			'items' => array(),
+		);
+		array_unshift( $log, $entry );
+	}
+	$entry['items'][] = $item;
+	foreach ( $log as $i => $logged ) {
+		if ( $logged['id'] === $entry['id'] ) {
+			$log[ $i ] = $entry;
+		}
+	}
+	goede_hosting_seo_changes_save_log( $log );
+	return $entry;
 }
 
 /**
@@ -786,6 +887,7 @@ function goede_hosting_seo_changes_apply_one( $change, $map ) {
 			$item['before'] = $row ? array(
 				'target' => $row['target'],
 				'code'   => $row['code'],
+				'note'   => $row['note'],
 			) : null;
 			$id             = goede_hosting_redirect_save(
 				array(
@@ -886,26 +988,31 @@ function goede_hosting_seo_changes_set_field( $post_id, $key, $value, $source ) 
  * @return array Items with status (ready|conflict|done|blocked) and reason.
  */
 function goede_hosting_seo_changes_undo_check( $entry ) {
-	$out = array();
-	foreach ( $entry['items'] as $item ) {
-		$item['status'] = 'ready';
-		$item['reason'] = '';
-		if ( ! empty( $item['undone'] ) ) {
-			$item['status'] = 'done';
-			$out[]          = $item;
-			continue;
-		}
-		$now = goede_hosting_seo_changes_current( $item );
-		if ( null === $now ) {
-			$item['status'] = 'blocked';
-			$item['reason'] = __( 'Niet meer gevonden.', 'goede-hosting' );
-		} elseif ( $now !== $item['after'] ) {
-			$item['status'] = 'conflict';
-			$item['reason'] = __( 'Sindsdien opnieuw gewijzigd. Terugdraaien overschrijft die wijziging.', 'goede-hosting' );
-		}
-		$out[] = $item;
+	return array_map( 'goede_hosting_seo_changes_undo_status', $entry['items'] );
+}
+
+/**
+ * One logged item with whether it can still be undone.
+ *
+ * @param array $item Log item.
+ * @return array The item with status (ready|conflict|done|blocked) and reason.
+ */
+function goede_hosting_seo_changes_undo_status( $item ) {
+	$item['status'] = 'ready';
+	$item['reason'] = '';
+	if ( ! empty( $item['undone'] ) ) {
+		$item['status'] = 'done';
+		return $item;
 	}
-	return $out;
+	$now = goede_hosting_seo_changes_current( $item );
+	if ( null === $now ) {
+		$item['status'] = 'blocked';
+		$item['reason'] = __( 'Niet meer gevonden.', 'goede-hosting' );
+	} elseif ( $now !== $item['after'] ) {
+		$item['status'] = 'conflict';
+		$item['reason'] = __( 'Sindsdien opnieuw gewijzigd. Terugdraaien overschrijft die wijziging.', 'goede-hosting' );
+	}
+	return $item;
 }
 
 /**
@@ -938,14 +1045,16 @@ function goede_hosting_seo_changes_current( $item ) {
 }
 
 /**
- * Undoes the chosen items of a logged import, newest change first.
+ * Undoes the chosen items of a logged import, newest change first. Each item is
+ * checked right before it is undone: undoing a later change on the same page can
+ * make an earlier one ready again. A chosen item that changed since is undone too
+ * (it is only ticked on purpose).
  *
  * @param string   $log_id Log ID.
  * @param string[] $chosen Item IDs to undo.
- * @param string[] $force  Item IDs that changed since and may be undone anyway.
  * @return array{undone: string[], skipped: array}|WP_Error
  */
-function goede_hosting_seo_changes_undo( $log_id, $chosen, $force ) {
+function goede_hosting_seo_changes_undo( $log_id, $chosen ) {
 	$log   = goede_hosting_seo_changes_log();
 	$index = null;
 	foreach ( $log as $i => $entry ) {
@@ -956,26 +1065,28 @@ function goede_hosting_seo_changes_undo( $log_id, $chosen, $force ) {
 	if ( null === $index ) {
 		return new WP_Error( 'log', __( 'Deze import staat niet (meer) in het logboek.', 'goede-hosting' ) );
 	}
-	$result  = array(
+	$result = array(
 		'undone'  => array(),
 		'skipped' => array(),
 	);
-	$checked = goede_hosting_seo_changes_undo_check( $log[ $index ] );
-	foreach ( array_reverse( array_keys( $checked ) ) as $i ) {
-		$item = $checked[ $i ];
+	foreach ( array_reverse( array_keys( $log[ $index ]['items'] ) ) as $i ) {
+		$item = goede_hosting_seo_changes_undo_status( $log[ $index ]['items'][ $i ] );
 		if ( ! in_array( $item['id'], $chosen, true ) ) {
 			continue;
 		}
-		$ok = 'ready' === $item['status'] || ( 'conflict' === $item['status'] && in_array( $item['id'], $force, true ) );
-		if ( ! $ok ) {
+		if ( ! in_array( $item['status'], array( 'ready', 'conflict' ), true ) ) {
 			$result['skipped'][ $item['id'] ] = '' !== $item['reason'] ? $item['reason'] : $item['status'];
 			continue;
 		}
-		goede_hosting_seo_changes_undo_one( $item );
+		$done = goede_hosting_seo_changes_undo_one( $item );
+		if ( is_wp_error( $done ) ) {
+			$result['skipped'][ $item['id'] ] = $done->get_error_message();
+			continue;
+		}
 		$log[ $index ]['items'][ $i ]['undone'] = gmdate( 'c' );
 		$result['undone'][]                     = $item['id'];
+		goede_hosting_seo_changes_save_log( $log );
 	}
-	goede_hosting_seo_changes_save_log( $log );
 	return $result;
 }
 
@@ -983,6 +1094,7 @@ function goede_hosting_seo_changes_undo( $log_id, $chosen, $force ) {
  * Puts one logged item back.
  *
  * @param array $item Log item.
+ * @return true|WP_Error
  */
 function goede_hosting_seo_changes_undo_one( $item ) {
 	switch ( $item['type'] ) {
@@ -990,40 +1102,44 @@ function goede_hosting_seo_changes_undo_one( $item ) {
 		case 'seo_description':
 		case 'noindex':
 			$key = goede_hosting_seo_changes_meta_key( $item['type'] );
-			goede_hosting_seo_changes_set_field( $item['target'], $key, $item['before']['value'] ?? '', '' );
-			goede_hosting_seo_set_source( $item['target'], $key, (string) ( $item['before']['source'] ?? '' ) );
-			return;
+			goede_hosting_seo_changes_set_field( $item['target'], $key, $item['before']['value'] ?? '', (string) ( $item['before']['source'] ?? '' ) );
+			return true;
 		case 'alt':
 			update_post_meta( $item['target'], '_wp_attachment_image_alt', (string) $item['before'] );
-			return;
+			return true;
 		case 'redirect':
+			if ( ! function_exists( 'goede_hosting_redirect_save' ) ) {
+				return new WP_Error( 'redirects', __( 'De module Doorverwijzingen staat uit.', 'goede-hosting' ) );
+			}
 			$row = goede_hosting_seo_changes_redirect_row( $item['target'] );
 			if ( ! $item['before'] ) {
 				if ( $row ) {
 					goede_hosting_redirect_delete( array( $row['id'] ) );
 				}
-				return;
+				return true;
 			}
-			goede_hosting_redirect_save(
+			$saved = goede_hosting_redirect_save(
 				array(
 					'source' => $item['target'],
 					'target' => $item['before']['target'],
 					'code'   => $item['before']['code'],
+					'note'   => (string) ( $item['before']['note'] ?? '' ),
 				),
 				$row ? $row['id'] : 0
 			);
-			return;
+			return is_wp_error( $saved ) ? $saved : true;
 		case 'replace':
 		case 'content':
-			wp_update_post(
+			$saved = wp_update_post(
 				array(
 					'ID'           => $item['target'],
 					'post_content' => wp_slash( (string) $item['before'] ),
-				)
+				),
+				true
 			);
-			return;
+			return is_wp_error( $saved ) ? $saved : true;
 		case 'new_page':
-			wp_trash_post( $item['target'] );
-			return;
+			return wp_trash_post( $item['target'] ) ? true : new WP_Error( 'trash', __( 'De pagina kon niet naar de prullenbak.', 'goede-hosting' ) );
 	}
+	return new WP_Error( 'type', __( 'Onbekend soort wijziging.', 'goede-hosting' ) );
 }

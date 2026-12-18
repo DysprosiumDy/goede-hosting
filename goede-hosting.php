@@ -26,6 +26,7 @@ require_once GOEDE_HOSTING_DIR . 'includes/parsers.php';
 require_once GOEDE_HOSTING_DIR . 'includes/updater.php';
 require_once GOEDE_HOSTING_DIR . 'includes/modules.php';
 require_once GOEDE_HOSTING_DIR . 'includes/footer-blocks.php';
+require_once GOEDE_HOSTING_DIR . 'includes/images/cleanup.php'; // Also while the module Afbeeldingen is off.
 
 register_activation_hook( __FILE__, 'goede_hosting_activate' );
 register_deactivation_hook( __FILE__, 'goede_hosting_deactivate' );

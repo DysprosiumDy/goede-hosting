@@ -226,9 +226,13 @@ inhoudspakket*, *Uit SEO-wijzigingen*, *Automatische tekst* (a copied automatic 
   replacement in a page, a page's whole content and new pages (draft by default), plus tasks done by hand. Every change
   carries the value it expects (`old`, or for page content the sha1 of the exported content); the preview shows per
   change *Klaar*, *Al gedaan*, *Gewijzigd* (applied only when ticked), *Kan niet* or *Taak*. A text replacement must
-  match exactly once and may not change the page's blocks. Pages are found by path and images by file path, so a file
-  also works on a copy of the site (after confirming the other address). Every import is logged with the previous
-  values (option `goede_hosting_seo_changes_log`, last 20) and can be undone per change; content changes also leave a
+  match exactly once and may not change the page's blocks or make their attributes invalid JSON; an alt change with
+  an empty text and a redirect code other than 301, 302, 307 or 410 are refused. Pages are found by path (also on a
+  site in a subfolder) and images by any of their addresses (a size, `-scaled`, a `.jpg.webp` copy), so a file also
+  works on a copy of the site (after confirming the other address). Every applied change is logged at once with the
+  previous value (option `goede_hosting_seo_changes_log`, last 20; a run that stops halfway can still be undone) and
+  can be undone per change, newest first, each checked again just before (undoing a later change on the same page can
+  make an earlier one possible again); a change that failed to undo stays in the log. Content changes also leave a
   WordPress revision. Fields set this way are marked *Uit SEO-wijzigingen*.
 - **Go-live checklist** at the top of Goede Hosting > SEO: search engines allowed, permalinks, Search Console code,
   home page description, social image, site icon, privacy page, company details for the schema; links to fix each,
@@ -418,21 +422,31 @@ Off until *Zwevende WhatsApp-knop tonen* is ticked in Bedrijfsgegevens and a Wha
 ## Images (`images`, off by default)
 Goede Hosting > Afbeeldingen (administrators). Lighter images through **WebP copies**; nothing else changes:
 - Each JPEG and PNG in the media library gets a WebP copy of its full size and of every size WordPress made, next to
-  the file, with `.webp` added to the whole name (`photo-300x200.jpg.webp`). Made when WordPress saves an image's
-  data (upload, edit, regenerate; setting *Nieuwe uploads*) or with the button *Bestaande afbeeldingen lichter
-  maken* (REST `POST goede-hosting/v1/images/batch`, about 8 seconds a call, until all are done). Quality 80 by
+  the file, with `.webp` added to the whole name (`photo-300x200.jpg.webp`). Made in a WP-Cron job about 30 seconds
+  after WordPress saves an image's data (upload, edit, regenerate; setting *Nieuwe uploads*), so uploading is not
+  slower, or with the button *Bestaande afbeeldingen lichter maken* (REST `POST goede-hosting/v1/images/batch`,
+  about 8 seconds a call, a second's pause between calls, until all are done). An original replaced under the same
+  name (other size or date) gets a new copy. An image is marked busy while it is converted, so one that makes PHP
+  stop shows as failed instead of being tried again and again; *Mislukte afbeeldingen opnieuw proberen* retries
+  those (and images whose file was missing). Uploads may not take a copy's name (`foto.jpg.webp` becomes
+  `foto-jpg.webp`), and an existing file is never overwritten by a copy. Quality 80 by
   default (50–95). A copy is kept only when it is smaller. GIF, WebP, AVIF and SVG are left alone. The copies are
   not media items: the library shows each image once; its edit screen shows *WebP-kopie: 774 KB → 363 KB*.
 - **Originals are never changed** and keep their addresses (links in e-mails, Google Images).
 - **Visitors get the copies**: the filters `wp_get_attachment_image_src`, `wp_calculate_image_srcset` and
-  `wp_content_img_tag` (content, templates and template parts) put the `.webp` address in the page. Not in the
-  admin, the REST API (the editor keeps storing the original addresses), AJAX or `<head>` (social previews and schema
-  keep the JPEG). Filter `goede_hosting_images_serve_webp` (false: originals). Images that don't go through
+  `wp_content_img_tag` (content, templates and template parts) put the `.webp` address in the page, only while the
+  copy of the full size is on disk (a site moved without its `.webp` files shows the originals). Not in the admin,
+  the REST API (the editor keeps storing the original addresses), AJAX, cron, feeds (e-mail programs) or `<head>`
+  (social previews and schema keep the JPEG). A `.webp` address still gets its width, height and srcset
+  (`wp_image_src_get_dimensions`). Filter `goede_hosting_images_serve_webp` (false: originals). Images that don't go through
   WordPress (CSS backgrounds, theme files) stay as they are.
 - The way back: switch the module off (pages show the originals again at once), or *Alle WebP-kopieën verwijderen*.
-  A deleted image takes its copies with it. Nginx's page cache needs no clearing (Plesk keeps pages ~5 seconds).
-- The record per image is post meta `_goede_hosting_webp` (`files`: name → bytes before and after, 0 = not kept;
-  `error`). Needs GD or Imagick with WebP; without it the page says so and nothing is made.
+  A deleted image takes its copies with it, also while the module is off (`includes/images/cleanup.php`, always
+  loaded). Nginx's page cache needs no clearing (Plesk keeps pages ~5 seconds).
+- The record per image is post meta `_goede_hosting_webp` (`files`: name → bytes before, bytes after (0 = not kept)
+  and the original's mtime; `old`: files of an earlier version of an edited image, whose copies stay for old links;
+  `error`; `busy` while converting). The status page reads all records in one query. Needs GD or Imagick with WebP;
+  without it the page says so and nothing is made.
 
 ## Footer blocks (always on)
 `includes/footer-blocks.php`, not a module (it can't be switched off in Modules). Both blocks render on the server,
@@ -451,7 +465,12 @@ so the Site Editor shows them as the site does; the plugin's CSS only lays the i
 ## Development
 WordPress Coding Standards + PHP 8.5 compatibility: `phpcs` in this folder (`phpcs.xml.dist`), `phpcbf` fixes spacing.
 Tests (no WordPress or build step needed): `php tests/php/run.php` for the pure SEO functions (templates, paths, the
-settings store, opening hours, import parsing, image address swapping) and `node --test tests/js/` for the analyzer. `tests/fixtures/` is
+settings store, opening hours, import parsing, change files, image address swapping) and `node --test tests/js/` for the analyzer. `tests/fixtures/` is
 shared, so PHP and JS measure titles the same way. The plugin zip leaves `tests/` out.
+Integration tests in a real WordPress (change files: apply and undo; Afbeeldingen: conversion, serving, retry,
+cleanup), with WordPress Playground from goede-hosting-tools (about a minute):
+`node ../goede-hosting-tools/playground/node_modules/@wp-playground/cli/wp-playground.js php --php 8.5 --blueprint
+tests/wp/blueprint.json --mount-dir "<this folder>" /wordpress/wp-content/plugins/goede-hosting --
+/wordpress/wp-content/plugins/goede-hosting/tests/wp/run.php` (in Git Bash prefix `MSYS_NO_PATHCONV=1`).
 Release: bump `Version` in `goede-hosting.php` and `GOEDE_HOSTING_VERSION`, zip the folder as `goede-hosting/…` into
 `goede-hosting.zip`, and publish a GitHub Release `v<version>` with that asset.

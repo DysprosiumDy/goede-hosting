@@ -281,13 +281,30 @@ check( 'changes: only valid sha1s in the media list', $file['media'], array( 'a.
 check( 'changes: page from a full URL, without query', $file['changes'][0]['page'], '/baby-kind/' );
 check( 'changes: old and new trimmed', array( $file['changes'][0]['old'], $file['changes'][0]['new'], $file['changes'][0]['has_old'] ), array( 'Oud', 'Nieuw', true ) );
 check( 'changes: noindex without old', array( $file['changes'][1]['new'], $file['changes'][1]['has_old'] ), array( true, false ) );
-check( 'changes: redirect target made a path, unknown code becomes 301', array( $file['changes'][2]['to'], $file['changes'][2]['code'] ), array( '/nieuw/', 301 ) );
+check( 'changes: redirect target made a path, unknown code refused', array( $file['changes'][2]['to'], $file['changes'][2]['code'], isset( $file['changes'][2]['error'] ) ), array( '/nieuw/', 404, true ) );
 check( 'changes: no redirect from the front page', isset( $file['changes'][3]['error'] ), true );
 check( 'changes: new page path gets a slash, draft by default', array( $file['changes'][4]['path'], $file['changes'][4]['post_status'], $file['changes'][4]['seo']['title'] ), array( '/klachten/scoliose/', 'draft', 'S' ) );
 check( 'changes: old_sha1 must be a sha1', isset( $file['changes'][5]['error'] ), true );
 check( 'changes: unknown type refused', isset( $file['changes'][6]['error'] ), true );
 check( 'changes: an id used twice refused', isset( $file['changes'][7]['error'] ), true );
 check( 'changes: a missing field refused, missing id numbered', array( $file['changes'][8]['id'], isset( $file['changes'][8]['error'] ) ), array( 'wijziging-9', true ) );
+$file = goede_hosting_seo_changes_parse( json_encode( array(
+	'format'  => 'goede-hosting-seo-changes',
+	'version' => 1,
+	'changes' => array(
+		array( 'id' => 'a', 'type' => 'alt', 'image' => '/u/a.jpg', 'new' => ' ' ),
+		array( 'id' => 'g', 'type' => 'redirect', 'from' => 'https://example.org/Oud/?p=12', 'code' => 410 ),
+		array( 'id' => 'q', 'type' => 'redirect', 'from' => '/oud/', 'to' => 'https://example.org/nieuw/?x=1' ),
+		array( 'id' => 'e', 'type' => 'redirect', 'from' => '/weg/', 'to' => 'https://elders.nl/a/' ),
+	),
+) ) );
+check( 'changes: an empty alt text is refused', isset( $file['changes'][0]['error'] ), true );
+check( 'changes: 410 needs no target, from keeps its query', array( $file['changes'][1]['from'], $file['changes'][1]['to'], isset( $file['changes'][1]['error'] ) ), array( '/Oud?p=12', '', false ) );
+check( 'changes: redirect to this site becomes a path with its query', array( $file['changes'][2]['from'], $file['changes'][2]['to'] ), array( '/oud', '/nieuw/?x=1' ) );
+check( 'changes: redirect to another site stays a URL', $file['changes'][3]['to'], 'https://elders.nl/a/' );
+$GLOBALS['gh_test_options']['home'] = 'https://example.org/site';
+check( 'changes: page URL of a site in a subfolder', array( goede_hosting_seo_changes_path( 'https://example.org/site/over/?a=1' ), goede_hosting_seo_changes_path( 'https://example.org/site' ), goede_hosting_seo_changes_path( '/over/' ) ), array( '/over/', '/', '/over/' ) );
+$GLOBALS['gh_test_options']['home'] = 'https://example.org';
 check( 'changes: not a change file', is_wp_error( goede_hosting_seo_changes_parse( '{"format":"iets anders"}' ) ), true );
 check( 'changes: newer version refused', is_wp_error( goede_hosting_seo_changes_parse( '{"format":"goede-hosting-seo-changes","version":2,"changes":[{}]}' ) ), true );
 
@@ -307,6 +324,9 @@ check( 'replace: not found', goede_hosting_seo_changes_replace_status( $page, 'B
 check( 'replace: more than once', goede_hosting_seo_changes_replace_status( $page, 'ier', 'X' )[0], 'blocked' );
 check( 'replace: replaced', goede_hosting_seo_changes_replace( $page, '>hier</a>', '>meer over nekklachten</a>' ), str_replace( '>hier</a>', '>meer over nekklachten</a>', $page ) );
 check( 'replace: may not touch the blocks', is_wp_error( goede_hosting_seo_changes_replace( $page, '<!-- /wp:heading -->', '' ) ), true );
+check( 'replace: may not break block attributes', is_wp_error( goede_hosting_seo_changes_replace( '<!-- wp:x/y {"t":"Oud"} /-->', 'Oud"', 'Oud' ) ), true );
+check( 'replace: attribute text may change', goede_hosting_seo_changes_replace( '<!-- wp:x/y {"t":"Oud"} /-->', '"Oud"', '"Nieuw"' ), '<!-- wp:x/y {"t":"Nieuw"} /-->' );
+check( 'replace: empty new text means deleting', goede_hosting_seo_changes_replace( '<p>Weg ermee. Blijft.</p>', 'Weg ermee. ', '' ), '<p>Blijft.</p>' );
 check( 'replace: may not add a block', is_wp_error( goede_hosting_seo_changes_replace( $page, '<p>Lees', '<!-- wp:paragraph --><p>Lees' ) ), true );
 check( 'block names', goede_hosting_seo_changes_block_names( $page . '<!-- wp:chiropro/hero {"a":1} /-->' ), array( 'heading', 'paragraph', 'chiropro/hero' ) );
 
@@ -314,6 +334,9 @@ $map = array( 'a.jpg' => array( 'id' => 12, 'url' => 'https://example.org/wp-con
 check( 'tokens: id in attributes, URL in markup', goede_hosting_seo_changes_tokens( '<!-- wp:image {"id":"{{media-id:a.jpg}}"} --><img src="{{media:a.jpg}}" class="wp-image-{{media-id:a.jpg}}"/>', $map ), '<!-- wp:image {"id":12} --><img src="https://example.org/wp-content/uploads/a.jpg" class="wp-image-12"/>' );
 check( 'tokens: files used', goede_hosting_seo_changes_token_files( '{{media:a.jpg}} "{{media-id:a.jpg}}" {{media:b.png}}' ), array( 'a.jpg', 'b.png' ) );
 check( 'image: size variant to the original', goede_hosting_seo_changes_original_image( '/wp-content/uploads/2026/11/team-300x200.jpg' ), '/wp-content/uploads/2026/11/team.jpg' );
+check( 'image: WebP copy to the original', goede_hosting_seo_changes_original_image( '/u/team-300x200.jpg.webp' ), '/u/team.jpg' );
+check( 'image: a real .webp upload stays', goede_hosting_seo_changes_original_image( '/u/foto.webp' ), '/u/foto.webp' );
+check( 'image: paths to try include -scaled', goede_hosting_seo_changes_image_paths( '/u/foto-300x200.jpg' ), array( '/u/foto-300x200.jpg', '/u/foto.jpg', '/u/foto-scaled.jpg' ) );
 check( 'image: scaled to the original', goede_hosting_seo_changes_original_image( '/wp-content/uploads/foto-scaled.JPG' ), '/wp-content/uploads/foto.JPG' );
 check( 'parent path', array( goede_hosting_seo_changes_parent_path( '/a/b/' ), goede_hosting_seo_changes_parent_path( '/a/' ) ), array( '/a/', '/' ) );
 check( 'host: www and case ignored', goede_hosting_seo_changes_host( 'https://WWW.Chiropro.nl/' ), goede_hosting_seo_changes_host( 'https://chiropro.nl' ) );
@@ -330,6 +353,17 @@ check(
 	goede_hosting_images_swap_tag( '<img data-src="/u/a.jpg" src="/u/a.jpg" srcset="/u/a-300x200.jpg 300w, /u/geen-kopie.jpg 600w" alt="a.jpg">', $gh_lookup ),
 	'<img data-src="/u/a.jpg" src="/u/a.jpg.webp" srcset="/u/a-300x200.jpg.webp 300w, /u/geen-kopie.jpg 600w" alt="a.jpg">'
 );
+check( 'images: nothing to swap leaves the tag as it was', goede_hosting_images_swap_tag( '<img src="/u/geen-kopie.jpg" srcset="/u/geen-kopie.jpg 1x,/u/geen-kopie-2.jpg 2x">', $gh_lookup ), '<img src="/u/geen-kopie.jpg" srcset="/u/geen-kopie.jpg 1x,/u/geen-kopie-2.jpg 2x">' );
+check(
+	'images: a comma inside an address does not split the srcset',
+	goede_hosting_images_swap_tag( '<img srcset="https://cdn.nl/w_300,h_200/a.jpg 300w, https://cdn.nl/w_600,h_400/a.jpg 600w">', $gh_lookup ),
+	'<img srcset="https://cdn.nl/w_300,h_200/a.jpg.webp 300w, https://cdn.nl/w_600,h_400/a.jpg.webp 600w">'
+);
+check( 'images: needs a copy when there is no entry', goede_hosting_images_needs_copy( null, 100, 5, false ), true );
+check( 'images: no new copy when nothing changed', goede_hosting_images_needs_copy( array( 100, 40, 5 ), 100, 5, true ), false );
+check( 'images: new copy when the original was replaced', array( goede_hosting_images_needs_copy( array( 100, 40, 5 ), 120, 5, true ), goede_hosting_images_needs_copy( array( 100, 40, 5 ), 100, 9, true ) ), array( true, true ) );
+check( 'images: new copy when the copy is gone', goede_hosting_images_needs_copy( array( 100, 40, 5 ), 100, 5, false ), true );
+check( 'images: no copy kept (not smaller) is not retried', goede_hosting_images_needs_copy( array( 100, 0, 5 ), 100, 5, false ), false );
 check( 'images: single quotes', goede_hosting_images_swap_tag( "<img src='/u/b.png'>", $gh_lookup ), "<img src='/u/b.png.webp'>" );
 check(
 	'images: totals count copies and skipped files',

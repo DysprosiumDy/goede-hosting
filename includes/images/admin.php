@@ -37,7 +37,7 @@ function goede_hosting_images_page() {
 	$editor   = _wp_image_editor_choose( array( 'mime_type' => 'image/jpeg' ) );
 
 	echo '<div class="wrap"><h1>' . esc_html__( 'Afbeeldingen', 'goede-hosting' ) . '</h1>';
-	echo '<p>' . esc_html__( 'Foto\'s (JPG en PNG) in de mediabibliotheek krijgen een lichtere WebP-kopie van elk formaat. Bezoekers krijgen de WebP; het origineel blijft ongewijzigd staan en is op zijn oude adres bereikbaar. Zet je deze module uit, dan tonen de pagina\'s meteen weer de originelen.', 'goede-hosting' ) . '</p>';
+	echo '<p>' . esc_html__( 'Afbeeldingen (JPG en PNG) in de mediabibliotheek krijgen een lichtere WebP-kopie van elk formaat. Bezoekers krijgen de WebP; het origineel blijft ongewijzigd staan en is op zijn oude adres bereikbaar. Zet je deze module uit, dan tonen de pagina\'s meteen weer de originelen.', 'goede-hosting' ) . '</p>';
 
 	if ( isset( $_GET['opgeslagen'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only shows a notice.
 		echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Instellingen opgeslagen.', 'goede-hosting' ) . '</p></div>';
@@ -49,9 +49,9 @@ function goede_hosting_images_page() {
 	// The numbers.
 	echo '<h2>' . esc_html__( 'Stand van zaken', 'goede-hosting' ) . '</h2><table class="widefat striped" style="max-width:640px"><tbody>';
 	$rows = array(
-		__( 'Foto\'s (JPG en PNG)', 'goede-hosting' ) => number_format_i18n( $status['images'] ),
-		__( 'Verwerkt', 'goede-hosting' )             => number_format_i18n( $status['done'] ),
-		__( 'Nog te doen', 'goede-hosting' )          => number_format_i18n( $status['todo'] ),
+		__( 'Afbeeldingen (JPG en PNG)', 'goede-hosting' ) => number_format_i18n( $status['images'] ),
+		__( 'Verwerkt', 'goede-hosting' )                  => number_format_i18n( $status['done'] ),
+		__( 'Nog te doen', 'goede-hosting' )               => number_format_i18n( $status['todo'] ),
 	);
 	if ( $status['copies'] ) {
 		$rows[ __( 'Bestanden met een WebP-kopie', 'goede-hosting' ) ] = sprintf(
@@ -81,9 +81,12 @@ function goede_hosting_images_page() {
 
 	// The batches.
 	echo '<h2>' . esc_html__( 'Bestaande afbeeldingen', 'goede-hosting' ) . '</h2>';
-	echo '<p>' . esc_html( $settings['auto'] ? __( 'Nieuwe uploads krijgen hun kopieën vanzelf.', 'goede-hosting' ) : __( 'Nieuwe uploads krijgen nu geen kopie (zie Instellingen).', 'goede-hosting' ) ) . ' ';
+	echo '<p>' . esc_html( $settings['auto'] ? __( 'Nieuwe uploads krijgen hun kopieën vanzelf, binnen een paar minuten na het uploaden.', 'goede-hosting' ) : __( 'Nieuwe uploads krijgen nu geen kopie (zie Instellingen).', 'goede-hosting' ) ) . ' ';
 	echo esc_html__( 'De knop maakt kopieën van de afbeeldingen die nog geen kopie hebben, in kleine porties, zodat de server niet zwaar belast wordt. Laat deze pagina open tot het klaar is.', 'goede-hosting' ) . '</p>';
 	echo '<p><button type="button" class="button button-primary" data-gh-images="convert"' . disabled( ! goede_hosting_images_supported() || ! $status['todo'], true, false ) . '>' . esc_html__( 'Bestaande afbeeldingen lichter maken', 'goede-hosting' ) . '</button> ';
+	if ( $status['errors'] ) {
+		echo '<button type="button" class="button" data-gh-images="retry"' . disabled( ! goede_hosting_images_supported(), true, false ) . '>' . esc_html__( 'Mislukte afbeeldingen opnieuw proberen', 'goede-hosting' ) . '</button> ';
+	}
 	echo '<button type="button" class="button" data-gh-images="remove"' . disabled( ! $status['done'], true, false ) . '>' . esc_html__( 'Alle WebP-kopieën verwijderen', 'goede-hosting' ) . '</button></p>';
 	echo '<p id="gh-images-progress" aria-live="polite"></p>';
 
@@ -141,6 +144,7 @@ function goede_hosting_images_assets( $hook ) {
 				'busy'          => __( 'Bezig… nog %d te gaan.', 'goede-hosting' ),
 				'done'          => __( 'Klaar.', 'goede-hosting' ),
 				'failed'        => __( 'Gestopt door een fout:', 'goede-hosting' ),
+				'withErrors'    => __( 'Klaar, maar niet alles lukte. Ververs de pagina voor de nieuwe cijfers.', 'goede-hosting' ),
 			)
 		) . ';',
 		'before'
@@ -160,12 +164,18 @@ function goede_hosting_images_submitbox( $post ) {
 	}
 	$file  = wp_basename( (string) get_attached_file( $post->ID ) );
 	$sizes = $record['files'][ $file ] ?? null;
-	if ( '' !== ( $record['error'] ?? '' ) ) {
+	if ( goede_hosting_images_stalled( $record ) ) {
+		$text = __( 'WebP-kopie: fout (afgebroken; probeer het opnieuw op Goede Hosting > Afbeeldingen)', 'goede-hosting' );
+	} elseif ( ! empty( $record['busy'] ) ) {
+		$text = __( 'WebP-kopie: wordt gemaakt…', 'goede-hosting' );
+	} elseif ( '' !== ( $record['error'] ?? '' ) ) {
 		/* translators: %s: error message. */
 		$text = sprintf( __( 'WebP-kopie: fout (%s)', 'goede-hosting' ), $record['error'] );
 	} elseif ( ! empty( $sizes[1] ) ) {
 		/* translators: 1: size of the original, 2: size of the copy. */
 		$text = sprintf( __( 'WebP-kopie: %1$s → %2$s', 'goede-hosting' ), goede_hosting_images_bytes( $sizes[0] ), goede_hosting_images_bytes( $sizes[1] ) );
+	} elseif ( null === $sizes ) {
+		$text = __( 'WebP-kopie: nog niet gemaakt', 'goede-hosting' );
 	} else {
 		$text = __( 'WebP-kopie: niet gemaakt (niet lichter dan het origineel)', 'goede-hosting' );
 	}

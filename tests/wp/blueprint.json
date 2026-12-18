@@ -1,0 +1,6 @@
+{
+	"steps": [
+		{ "step": "activatePlugin", "pluginPath": "goede-hosting/goede-hosting.php" },
+		{ "step": "setSiteOptions", "options": { "goede_hosting_modules_off": [] } }
+	]
+}

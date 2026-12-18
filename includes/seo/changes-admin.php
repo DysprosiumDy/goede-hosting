@@ -87,9 +87,8 @@ function goede_hosting_seo_changes_handle_apply() {
 		exit;
 	}
 	$chosen = array_map( 'strval', (array) wp_unslash( $_POST['apply'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the file.
-	$force  = array_map( 'strval', (array) wp_unslash( $_POST['force'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the file.
 	// phpcs:enable
-	$result = goede_hosting_seo_changes_apply( $file, $chosen, $force );
+	$result = goede_hosting_seo_changes_apply( $file, $chosen );
 	delete_transient( goede_hosting_seo_changes_key() );
 	set_transient( goede_hosting_seo_changes_key() . '_result', $result, HOUR_IN_SECONDS );
 	wp_safe_redirect( goede_hosting_seo_changes_url( array( 'result' => 1 ) ) );
@@ -105,9 +104,8 @@ function goede_hosting_seo_changes_handle_undo() {
 	// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in goede_hosting_seo_admin_guard().
 	$log_id = sanitize_text_field( wp_unslash( $_POST['log'] ?? '' ) );
 	$chosen = array_map( 'strval', (array) wp_unslash( $_POST['undo'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the log.
-	$force  = array_map( 'strval', (array) wp_unslash( $_POST['force'] ?? array() ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the log.
 	// phpcs:enable
-	$result = goede_hosting_seo_changes_undo( $log_id, $chosen, $force );
+	$result = goede_hosting_seo_changes_undo( $log_id, $chosen );
 	if ( is_wp_error( $result ) ) {
 		goede_hosting_seo_flash( 'overview', $result->get_error_message(), 'error' );
 	} else {
@@ -283,7 +281,7 @@ function goede_hosting_seo_changes_render_preview( $file ) {
 		if ( 'ready' === $change['status'] ) {
 			echo '<input type="checkbox" name="apply[]" value="' . $id . '" checked aria-label="' . esc_attr__( 'Toepassen', 'goede-hosting' ) . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 		} elseif ( 'conflict' === $change['status'] ) {
-			echo '<input type="checkbox" name="apply[]" value="' . $id . '" aria-label="' . esc_attr__( 'Toepassen', 'goede-hosting' ) . '"><input type="hidden" name="force[]" value="' . $id . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+			echo '<input type="checkbox" name="apply[]" value="' . $id . '" aria-label="' . esc_attr__( 'Toepassen', 'goede-hosting' ) . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 		}
 		echo '</th><td>' . esc_html( $types[ $change['type'] ] ?? $change['type'] );
 		if ( '' !== $change['note'] ) {
@@ -313,6 +311,7 @@ function goede_hosting_seo_changes_render_preview( $file ) {
 	echo ' ';
 	submit_button( __( 'Annuleren', 'goede-hosting' ), 'secondary', 'cancel', false );
 	echo '</p></form>';
+	goede_hosting_seo_changes_toggle_script( 'apply[]' );
 }
 
 /**
@@ -409,7 +408,7 @@ function goede_hosting_seo_changes_render_undo( $log_id ) {
 		if ( 'ready' === $item['status'] ) {
 			echo '<input type="checkbox" name="undo[]" value="' . $id . '" checked>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 		} elseif ( 'conflict' === $item['status'] ) {
-			echo '<input type="checkbox" name="undo[]" value="' . $id . '"><input type="hidden" name="force[]" value="' . $id . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+			echo '<input type="checkbox" name="undo[]" value="' . $id . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 		}
 		$label = 'done' === $item['status'] ? array( __( 'Teruggedraaid', 'goede-hosting' ), '#50575e' ) : $labels[ $item['status'] ];
 		echo '</th><td>' . esc_html( $types[ $item['type'] ] ?? $item['type'] ) . '</td><td>' . esc_html( $item['label'] ) . '</td><td><strong style="color:' . esc_attr( $label[1] ) . '">' . esc_html( 'ready' === $item['status'] ? __( 'Kan terug', 'goede-hosting' ) : $label[0] ) . '</strong>';
@@ -421,4 +420,18 @@ function goede_hosting_seo_changes_render_undo( $log_id ) {
 	echo '</tbody></table><p class="description">' . esc_html__( 'Nieuwe pagina\'s gaan naar de prullenbak; pagina-inhoud krijgt de vorige versie terug.', 'goede-hosting' ) . '</p><p>';
 	submit_button( __( 'Aangevinkte wijzigingen terugdraaien', 'goede-hosting' ), 'primary', 'submit', false );
 	echo '</p></form>';
+	goede_hosting_seo_changes_toggle_script( 'undo[]' );
+}
+
+/**
+ * A small script for the form just printed: its main button is only active while a change is ticked.
+ *
+ * @param string $name Name of the checkboxes.
+ */
+function goede_hosting_seo_changes_toggle_script( $name ) {
+	wp_print_inline_script_tag(
+		'(function(){var f=document.currentScript.previousElementSibling,n=' . wp_json_encode( $name ) . ';if(!f)return;'
+		. 'var b=f.querySelector(\'input[type=submit][name=submit]\'),t=function(){b.disabled=!f.querySelector(\'input[name="\'+n+\'"]:checked\');};'
+		. 'if(b){f.addEventListener(\'change\',t);t();}})();'
+	);
 }
