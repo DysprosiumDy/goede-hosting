@@ -44,9 +44,6 @@ add_action( 'added_post_meta', 'goede_hosting_images_record_changed', 10, 3 );
 add_action( 'updated_post_meta', 'goede_hosting_images_record_changed', 10, 3 );
 add_action( 'deleted_post_meta', 'goede_hosting_images_record_changed', 10, 3 );
 
-/** Option with the module's settings. */
-const GOEDE_HOSTING_IMAGES_OPTION = 'goede_hosting_images';
-
 /**
  * The module's settings: quality (WebP quality 50-95, for JPEG) and auto (new uploads get copies).
  *
@@ -128,7 +125,9 @@ function goede_hosting_images_convert( $id, $args = array() ) {
 		$record['stale'] = $previous['stale']; // Changed since its copies were made: kept until they are made again.
 	}
 	if ( preg_grep( '/\.(jpe?g|jpe)$/i', $names ) ) {
-		$record['q'] = goede_hosting_images_settings()['quality']; // PNG copies are lossless: no quality.
+		// PNG copies are lossless: no quality. A run that remakes only some copies keeps the image's quality, so all
+		// its copies have one quality (another one is made only by "Alles opnieuw maken").
+		$record['q'] = $redo || ! isset( $previous['q'] ) ? goede_hosting_images_settings()['quality'] : (int) $previous['q'];
 	}
 	if ( '' === $dir || ! $file ) {
 		$record['error'] = __( 'Het bestand van deze afbeelding ontbreekt.', 'goede-hosting' );
@@ -268,7 +267,7 @@ function goede_hosting_images_lossless( $source, $target ) {
 		imagepalettetotruecolor( $image );
 		imagealphablending( $image, false );
 		imagesavealpha( $image, true );
-		$ok = imagewebp( $image, $target, defined( 'IMG_WEBP_LOSSLESS' ) ? IMG_WEBP_LOSSLESS : 101 );
+		$ok = imagewebp( $image, $target, IMG_WEBP_LOSSLESS );
 		return $ok ? true : $failed;
 	}
 	return new WP_Error( 'goede_hosting_images_no_webp', __( 'Deze server kan geen WebP-bestanden maken.', 'goede-hosting' ) );
@@ -716,7 +715,7 @@ function goede_hosting_images_batch( $request ) {
 			if ( is_wp_error( $record ) ) {
 				return new WP_Error( $record->get_error_code(), $record->get_error_message(), array( 'status' => 400 ) );
 			}
-			if ( is_array( $record ) && '' !== ( $record['error'] ?? '' ) ) {
+			if ( is_array( $record ) && goede_hosting_images_is_failed( $record ) ) {
 				$errors[] = get_the_title( $id ) . ': ' . $record['error'];
 			}
 		}

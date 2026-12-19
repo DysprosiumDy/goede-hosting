@@ -192,7 +192,7 @@ function goede_hosting_images_submitbox( $post ) {
 	}
 	$file  = wp_basename( (string) get_attached_file( $post->ID ) );
 	$sizes = $record['files'][ $file ] ?? null;
-	if ( '' !== ( $record['error'] ?? '' ) ) {
+	if ( goede_hosting_images_is_failed( $record ) ) {
 		/* translators: %s: error message. */
 		$text = sprintf( __( 'WebP-kopie: fout (%s)', 'goede-hosting' ), $record['error'] );
 	} elseif ( ! empty( $sizes[1] ) ) {

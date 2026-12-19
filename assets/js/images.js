@@ -4,7 +4,7 @@
  * everything went well; when something failed, the messages stay on screen.
  */
 ( function () {
-	const text = window.goedeHostingImages || {};
+	const text = window.goedeHostingImages;
 	const progress = document.getElementById( 'gh-images-progress' );
 	const buttons = document.querySelectorAll( '[data-gh-images]' );
 	const pause = () => new Promise( ( resolve ) => setTimeout( resolve, 1000 ) );
@@ -36,14 +36,14 @@
 			tried = tried.concat( result.ids || [] );
 			after = result.last || after;
 			if ( result.left > 0 && result.handled > 0 ) {
-				progress.textContent = ( text.busy || '' ).replace( '%d', result.left );
+				progress.textContent = text.busy.replace( '%d', result.left );
 				return pause().then( () => run( action ) );
 			}
 			if ( errors ) {
-				progress.textContent = text.withErrors || '';
+				progress.textContent = text.withErrors;
 				return;
 			}
-			progress.textContent = text.done || '';
+			progress.textContent = text.done;
 			window.location.reload();
 		} );
 	}
@@ -62,10 +62,10 @@
 			}
 			broken = '';
 			buttons.forEach( ( b ) => ( b.disabled = true ) );
-			progress.textContent = ( text.busy || '' ).replace( '%d', '…' );
+			progress.textContent = text.busy.replace( '%d', '…' );
 			run( action ).catch( ( error ) => {
 				broken = action;
-				progress.textContent = ( text.failed || '' ) + ' ' + ( error && error.message ? error.message : '' ) + ' ' + ( text.stuck || '' );
+				progress.textContent = text.failed + ' ' + ( error && error.message ? error.message : '' ) + ' ' + text.stuck;
 				buttons.forEach( ( b ) => ( b.disabled = false ) );
 			} );
 		} );

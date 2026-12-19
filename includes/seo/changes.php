@@ -224,7 +224,6 @@ function goede_hosting_seo_changes_normalise( $raw, $index ) {
 	$change = array(
 		'id'   => '' !== $str( 'id' ) ? mb_substr( $str( 'id' ), 0, 80 ) : 'wijziging-' . ( $index + 1 ),
 		'type' => $type,
-		'plan' => mb_substr( $str( 'plan' ), 0, 80 ),
 		'note' => $str( 'note' ),
 	);
 	$types  = goede_hosting_seo_changes_types();
@@ -299,12 +298,12 @@ function goede_hosting_seo_changes_normalise( $raw, $index ) {
 			$code = is_numeric( $raw['code'] ?? 301 ) ? (int) ( $raw['code'] ?? 301 ) : 0;
 			if ( $need( 410 === $code ? array( 'from' ) : array( 'from', 'to' ) ) ) {
 				$from           = goede_hosting_seo_changes_path( $str( 'from' ), true );
-				$change['from'] = function_exists( 'goede_hosting_redirect_normalize' ) ? goede_hosting_redirect_normalize( $from ) : $from;
+				$change['from'] = goede_hosting_redirect_normalize( $from );
 				$to             = trim( $str( 'to' ) );
 				$external       = preg_match( '#^https?://#i', $to ) && goede_hosting_seo_changes_host( $to ) !== goede_hosting_seo_changes_host( home_url() );
 				// In the form the redirects module stores it, so the change counts as done once applied.
 				if ( $external ) {
-					$to = function_exists( 'esc_url_raw' ) ? esc_url_raw( $to, array( 'http', 'https' ) ) : $to;
+					$to = esc_url_raw( $to, array( 'http', 'https' ) );
 				} else {
 					$to = goede_hosting_seo_changes_path( (string) preg_replace( '/[\x00-\x1F\x7F\s]/', '', $to ), true );
 				}
@@ -568,19 +567,10 @@ function goede_hosting_seo_changes_find_post( $path ) {
 		}
 	}
 	$post = $id ? get_post( $id ) : null;
-	if ( ! $post || 'trash' === $post->post_status || ! in_array( $post->post_type, goede_hosting_seo_changes_post_types(), true ) ) {
+	if ( ! $post || 'trash' === $post->post_status || ! in_array( $post->post_type, goede_hosting_seo_post_types(), true ) ) {
 		return null;
 	}
 	return $post;
-}
-
-/**
- * Post types a change file may change.
- *
- * @return string[]
- */
-function goede_hosting_seo_changes_post_types() {
-	return function_exists( 'goede_hosting_seo_post_types' ) ? goede_hosting_seo_post_types() : array( 'page', 'post' );
 }
 
 /**
@@ -706,7 +696,7 @@ function goede_hosting_seo_changes_check_one( $change, $map, $planned ) {
 		$change['status'] = 'conflict';
 		$change['reason'] = trim( $change['reason'] . ' ' . $reason );
 	};
-	$seo  = function_exists( 'goede_hosting_seo_conflict' ) ? goede_hosting_seo_conflict() : '';
+	$seo  = goede_hosting_seo_conflict();
 	if ( '' !== $seo && in_array( $change['type'], array( 'seo_title', 'seo_description', 'noindex' ), true ) ) {
 		/* translators: %1$s: name of the other SEO plugin. */
 		$warn( sprintf( __( '%1$s is actief: de site gebruikt diens instellingen, en deze waarde pas als %1$s uit staat.', 'goede-hosting' ), $seo ) );
@@ -1068,7 +1058,7 @@ function goede_hosting_seo_changes_apply( $file, $chosen ) {
 		}
 		$checked = goede_hosting_seo_changes_check_one( $change, $map, array() );
 		if ( ! in_array( $checked['status'], array( 'ready', 'conflict' ), true ) ) {
-			$result['skipped'][ $change['id'] ] = '' !== $checked['reason'] ? $checked['reason'] : $checked['status'];
+			$result['skipped'][ $change['id'] ] = '' !== $checked['reason'] ? $checked['reason'] : __( 'Al gedaan.', 'goede-hosting' ); // Only "done" has no reason.
 			continue;
 		}
 		$item = goede_hosting_seo_changes_apply_one( $checked, $map );
@@ -1211,7 +1201,7 @@ function goede_hosting_seo_changes_apply_one( $change, $map ) {
 			$id     = wp_insert_post(
 				array(
 					'post_type'    => 'page',
-					'post_status'  => 'publish' === ( $change['post_status'] ?? '' ) ? 'publish' : 'draft',
+					'post_status'  => $change['post_status'],
 					'post_title'   => wp_slash( $change['title'] ),
 					'post_name'    => sanitize_title( $slug ),
 					'post_parent'  => $parent ? (int) $parent->ID : 0,
@@ -1396,9 +1386,6 @@ function goede_hosting_seo_changes_undo_one( $item ) {
 			update_post_meta( $item['target'], '_wp_attachment_image_alt', wp_slash( (string) $item['before'] ) );
 			return true;
 		case 'redirect':
-			if ( ! function_exists( 'goede_hosting_redirect_save' ) ) {
-				return new WP_Error( 'redirects', __( 'De module Doorverwijzingen staat uit.', 'goede-hosting' ) );
-			}
 			$row = goede_hosting_seo_changes_redirect_row( $item['target'] );
 			if ( ! $item['before'] ) {
 				if ( $row ) {
@@ -1419,9 +1406,6 @@ function goede_hosting_seo_changes_undo_one( $item ) {
 		case 'replace':
 		case 'content':
 			$post = get_post( $item['target'] );
-			if ( ! $post ) {
-				return new WP_Error( 'gone', __( 'Niet meer gevonden.', 'goede-hosting' ) );
-			}
 			return goede_hosting_seo_changes_save_content( $post->ID, goede_hosting_seo_changes_content_before( $item, $post->post_content ) );
 		case 'new_page':
 			return wp_trash_post( $item['target'] ) ? true : new WP_Error( 'trash', __( 'De pagina kon niet naar de prullenbak.', 'goede-hosting' ) );

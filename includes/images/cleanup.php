@@ -19,6 +19,9 @@ require_once __DIR__ . '/lib.php';
 /** Post meta with an image's record: q (quality), files (name => array( bytes before, bytes after, mtime )), error, busy, stale. */
 const GOEDE_HOSTING_IMAGES_META = '_goede_hosting_webp';
 
+/** Option with the module's settings. */
+const GOEDE_HOSTING_IMAGES_OPTION = 'goede_hosting_images';
+
 /** Option with the IDs of images waiting for conversion by WP-Cron (not autoloaded). */
 const GOEDE_HOSTING_IMAGES_QUEUE = 'goede_hosting_images_queue';
 
@@ -110,7 +113,7 @@ function goede_hosting_images_uninstall() {
 		}
 	} while ( $ids );
 	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s", GOEDE_HOSTING_IMAGES_META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- rows without a post (post_id 0), which delete_post_meta() can't reach.
-	delete_option( 'goede_hosting_images' );
+	delete_option( GOEDE_HOSTING_IMAGES_OPTION );
 	delete_option( GOEDE_HOSTING_IMAGES_QUEUE );
 	goede_hosting_images_deactivate();
 }
