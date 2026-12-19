@@ -8,6 +8,15 @@
 defined( 'ABSPATH' ) || exit;
 
 /**
+ * The visitor's IP address. Our servers are not behind a proxy (no Cloudflare), so REMOTE_ADDR is the visitor.
+ *
+ * @return string
+ */
+function goede_hosting_contact_client_ip() {
+	return isset( $_SERVER['REMOTE_ADDR'] ) && is_string( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+}
+
+/**
  * Hashed client IP, only used for the rate limit (never stored with a submission).
  *
  * @return string

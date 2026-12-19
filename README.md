@@ -367,12 +367,8 @@ Block **Goede Hosting Contactformulier** (`goede-hosting/contact-form`: button t
   (IPv6 per /64; every attempt counts). Site-wide, only 30 per hour are mailed: the rest is stored without mail
   (marked in the submission), so a flood can't block the form. An expired session or too fast submission sends the
   visitor back with what they typed (kept 15 minutes).
-- Visitor IP behind a proxy (`includes/contact-form/client-ip.php`): Cloudflare is recognised by itself
-  (`CF-Connecting-IP` only counts when the request comes from Cloudflare's ranges, built in and refreshed weekly from
-  api.cloudflare.com). Another proxy or load balancer: `define( 'GOEDE_HOSTING_PROXY_IP_HEADER', 'HTTP_X_FORWARDED_FOR' );`
-  in wp-config.php; it is believed when the request comes from a private address or from
-  `GOEDE_HOSTING_TRUSTED_PROXIES` (`'203.0.113.0/24, …'`, filter `goede_hosting_trusted_proxies`), and in a list the
-  last address that isn't one of those proxies is the visitor. Nobody can pick their own address by sending a header.
+- The visitor's IP address is `REMOTE_ADDR`: our servers are not behind a proxy or Cloudflare. A server behind one
+  must restore the real address itself (nginx `real_ip`, Apache `mod_remoteip`), or every visitor shares one limit.
 - Field names that the submission itself uses (`gelezen`, `ster`, `notities`, `webhook`, `pagina` …, and anything
   starting with `gh_` or `webhook_`) are refused; the form editor adds "-veld" to such a name made from a label.
 - Submissions: post type `gh_inzending`, read-only, admins only, deleted after the retention period

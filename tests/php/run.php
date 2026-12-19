@@ -26,7 +26,7 @@ require dirname( __DIR__, 2 ) . '/includes/company.php';
 require $seo . 'import.php';
 require $seo . 'redirects/admin.php';
 require $seo . 'changes.php';
-require dirname( __DIR__, 2 ) . '/includes/contact-form/client-ip.php';
+require dirname( __DIR__, 2 ) . '/includes/helpers.php';
 require $seo . 'search-console/api.php';
 require $seo . 'settings.php';
 require $seo . 'sitemap.php';
@@ -102,19 +102,6 @@ check(
 check( 'diff: all defaults store nothing', goede_hosting_seo_settings_diff( $defaults, $defaults ), array() );
 check( 'to input: stored list becomes form map', goede_hosting_seo_settings_to_input( array( 'exclude' => array( 'post_type:post' ) ) ), array( 'exclude' => array( 'post' => 1 ) ) );
 check( 'to input: form map stays', goede_hosting_seo_settings_to_input( array( 'exclude' => array( 'page' => '1' ) ) ), array( 'exclude' => array( 'page' => 1 ) ) );
-
-// --- Visitor IP behind proxies --------------------------------------------------
-$cf = GOEDE_HOSTING_CLOUDFLARE_RANGES;
-check( 'ip range: IPv4 inside', goede_hosting_ip_in_range( '104.16.5.9', '104.16.0.0/13' ), true );
-check( 'ip range: IPv4 just outside', goede_hosting_ip_in_range( '104.24.0.1', '104.16.0.0/13' ), false );
-check( 'ip range: IPv6 /29', goede_hosting_ip_in_range( '2a06:98c7::1', '2a06:98c0::/29' ), true );
-check( 'ip range: IPv6 outside /29', goede_hosting_ip_in_range( '2a06:98c8::1', '2a06:98c0::/29' ), false );
-check( 'ip range: v4 never matches v6', goede_hosting_ip_in_range( '1.2.3.4', '2400:cb00::/32' ), false );
-check( 'client ip: Cloudflare recognised without config', goede_hosting_pick_client_ip( '162.158.1.1', '198.51.100.7', '', $cf, $cf ), '198.51.100.7' );
-check( 'client ip: fake CF header from a normal address ignored', goede_hosting_pick_client_ip( '198.51.100.9', '1.1.1.1', '', $cf, $cf ), '198.51.100.9' );
-check( 'client ip: proxy header ignored from an untrusted address', goede_hosting_pick_client_ip( '198.51.100.9', '', '1.1.1.1', $cf, $cf ), '198.51.100.9' );
-check( 'client ip: load balancer in the network, last untrusted entry wins', goede_hosting_pick_client_ip( '10.0.0.2', '', '6.6.6.6, 198.51.100.7, 10.0.0.1', $cf, $cf ), '198.51.100.7' );
-check( 'client ip: own trusted proxy', goede_hosting_pick_client_ip( '203.0.113.5', '', '198.51.100.7', $cf, array_merge( array( '203.0.113.0/24' ), $cf ) ), '198.51.100.7' );
 
 // --- Search Console ------------------------------------------------------------------
 check( 'gsc: domain property first, then the URL prefix, other sites left out', goede_hosting_gsc_sort_properties( array( 'https://example.org/', 'https://other.example/', 'sc-domain:example.org', 'http://www.example.org/' ), 'https://example.org/' ), array( 'sc-domain:example.org', 'https://example.org/', 'http://www.example.org/' ) );
@@ -334,7 +321,7 @@ check( 'replace: may not add a block', is_wp_error( goede_hosting_seo_changes_re
 check( 'block names', goede_hosting_seo_changes_block_names( $page . '<!-- wp:chiropro/hero {"a":1} /-->' ), array( 'heading', 'paragraph', 'chiropro/hero' ) );
 
 $map = array( 'a.jpg' => array( 'id' => 12, 'url' => 'https://example.org/wp-content/uploads/a.jpg' ) );
-check( 'tokens: id in attributes, URL in markup', goede_hosting_seo_changes_tokens( '<!-- wp:image {"id":"{{media-id:a.jpg}}"} --><img src="{{media:a.jpg}}" class="wp-image-{{media-id:a.jpg}}"/>', $map ), '<!-- wp:image {"id":12} --><img src="https://example.org/wp-content/uploads/a.jpg" class="wp-image-12"/>' );
+check( 'tokens: id in attributes, URL in markup', goede_hosting_media_tokens( '<!-- wp:image {"id":"{{media-id:a.jpg}}"} --><img src="{{media:a.jpg}}" class="wp-image-{{media-id:a.jpg}}"/>', $map ), '<!-- wp:image {"id":12} --><img src="https://example.org/wp-content/uploads/a.jpg" class="wp-image-12"/>' );
 check( 'tokens: files used', goede_hosting_seo_changes_token_files( '{{media:a.jpg}} "{{media-id:a.jpg}}" {{media:b.png}}' ), array( 'a.jpg', 'b.png' ) );
 check( 'image: size variant to the original', goede_hosting_seo_changes_original_image( '/wp-content/uploads/2026/11/team-300x200.jpg' ), '/wp-content/uploads/2026/11/team.jpg' );
 check( 'image: WebP copy to the original', goede_hosting_seo_changes_original_image( '/u/team-300x200.jpg.webp' ), '/u/team.jpg' );

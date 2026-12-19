@@ -1,6 +1,6 @@
 <?php
 /**
- * Shared helpers: icons and overridable templates.
+ * Shared helpers: icons, overridable templates and the media of content packages.
  *
  * @package GoedeHosting
  */
@@ -58,4 +58,51 @@ function goede_hosting_render_template( $name, $vars ) {
  */
 function goede_hosting_enqueue_admin_style() {
 	wp_enqueue_style( 'goede-hosting-admin', GOEDE_HOSTING_URL . 'assets/css/admin.css', array(), GOEDE_HOSTING_VERSION );
+}
+
+/**
+ * The attachment a content package or change file brought in, found by the sha1 stored on it
+ * (meta _goedehosting_import_hash), or 0.
+ *
+ * @param string $hash sha1 of the file.
+ * @return int
+ */
+function goede_hosting_media_by_hash( $hash ) {
+	$ids = get_posts(
+		array(
+			'post_type'        => 'attachment',
+			'post_status'      => 'any',
+			'numberposts'      => 1,
+			'fields'           => 'ids',
+			'no_found_rows'    => true,
+			'suppress_filters' => true,
+			'meta_key'         => '_goedehosting_import_hash', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+			'meta_value'       => $hash, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+		)
+	);
+	return $ids ? (int) $ids[0] : 0;
+}
+
+/**
+ * Replaces the media tokens of a content package or change file: "{{media-id:x}}" (quoted, in block attributes)
+ * becomes the bare number, {{media-id:x}} the number and {{media:x}} the attachment URL.
+ *
+ * @param string $content Block markup.
+ * @param array  $map     file => array( id, url ).
+ * @return string
+ */
+function goede_hosting_media_tokens( $content, $map ) {
+	return (string) preg_replace_callback(
+		'/"\{\{media-id:([^}"]+)\}\}"|\{\{media-id:([^}"]+)\}\}|\{\{media:([^}"]+)\}\}/',
+		function ( $m ) use ( $map ) {
+			$id_file = '' !== ( $m[1] ?? '' ) ? $m[1] : ( $m[2] ?? '' );
+			if ( '' !== $id_file ) {
+				return (string) ( isset( $map[ $id_file ] ) ? (int) $map[ $id_file ]['id'] : 0 );
+			}
+			$file = $m[3] ?? '';
+			// Safe inside JSON strings and HTML attributes alike.
+			return isset( $map[ $file ] ) ? str_replace( array( '"', '\\', '<', '>' ), '', (string) $map[ $file ]['url'] ) : '';
+		},
+		(string) $content
+	);
 }

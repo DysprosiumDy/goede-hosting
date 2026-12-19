@@ -144,7 +144,7 @@ function goede_hosting_seo_split_city( $line ) {
  * @return array OpeningHoursSpecification nodes with validFrom / validThrough.
  */
 function goede_hosting_seo_parse_special_hours( $text, &$invalid = array(), $today = '' ) {
-	$today   = '' !== $today ? $today : ( function_exists( 'current_time' ) ? current_time( 'Y-m-d' ) : gmdate( 'Y-m-d' ) );
+	$today   = '' !== $today ? $today : current_time( 'Y-m-d' );
 	$year    = (int) substr( $today, 0, 4 );
 	$out     = array();
 	$invalid = array();

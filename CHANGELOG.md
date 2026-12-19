@@ -7,6 +7,7 @@
 - Integration tests in WordPress Playground (`tests/wp/run.php`): applying and undoing change files (all change types, rights, odd input, races), image conversion, queue, crashes, serving, ownership, redo and uninstall.
 - SEO fields set from a change file are marked *Uit SEO-wijzigingen* (source `wijzigingen`).
 - The SEO-overzicht tabs are built from one list.
+- The content importer and the SEO change importer share one media lookup and one token replacement (`includes/helpers.php`). Removed: the Cloudflare and proxy detection for the visitor IP of the forms' rate limit (our servers are not behind a proxy; `REMOTE_ADDR` is the visitor, `GOEDE_HOSTING_PROXY_IP_HEADER` and `GOEDE_HOSTING_TRUSTED_PROXIES` no longer do anything), the cleanup of temp folders left by 1.1.0, and checks for WordPress functions older than 6.6.
 
 ## 1.2.11 (2026-12-16)
 - **Automatic description skips hidden text.** A paragraph marked `hidden` or `aria-hidden="true"` (such as a search block's "no results" text) is no longer used for a page's automatic meta description. Found on a site whose FAQ page description ended in "Geen vragen gevonden."; the automatic descriptions of all pages are worked out again after the update (`GOEDE_HOSTING_SEO_AUTO_VERSION` 4), on the first visit of each page, in the background.

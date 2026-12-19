@@ -477,30 +477,6 @@ function goede_hosting_seo_changes_bad_attributes( $content ) {
 }
 
 /**
- * Replaces the media tokens of the content export: "{{media-id:x}}" (quoted, in
- * block attributes) becomes the bare number, {{media-id:x}} the number and
- * {{media:x}} the attachment URL.
- *
- * @param string $content Markup.
- * @param array  $map     file => array( id, url ).
- * @return string
- */
-function goede_hosting_seo_changes_tokens( $content, $map ) {
-	return (string) preg_replace_callback(
-		'/"\{\{media-id:([^}"]+)\}\}"|\{\{media-id:([^}"]+)\}\}|\{\{media:([^}"]+)\}\}/',
-		function ( $m ) use ( $map ) {
-			$id_file = '' !== ( $m[1] ?? '' ) ? $m[1] : ( $m[2] ?? '' );
-			if ( '' !== $id_file ) {
-				return (string) ( isset( $map[ $id_file ] ) ? (int) $map[ $id_file ]['id'] : 0 );
-			}
-			$file = $m[3] ?? '';
-			return isset( $map[ $file ] ) ? str_replace( array( '"', '\\', '<', '>' ), '', (string) $map[ $file ]['url'] ) : '';
-		},
-		(string) $content
-	);
-}
-
-/**
  * The media tokens used in markup.
  *
  * @param string $content Markup.
@@ -599,22 +575,11 @@ function goede_hosting_seo_changes_find_image( $path ) {
 function goede_hosting_seo_changes_media_map( $media ) {
 	$map = array();
 	foreach ( $media as $file => $hash ) {
-		$ids = get_posts(
-			array(
-				'post_type'        => 'attachment',
-				'post_status'      => 'any',
-				'numberposts'      => 1,
-				'fields'           => 'ids',
-				'no_found_rows'    => true,
-				'suppress_filters' => true,
-				'meta_key'         => '_goedehosting_import_hash', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-				'meta_value'       => $hash, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
-			)
-		);
-		if ( $ids ) {
+		$id = goede_hosting_media_by_hash( $hash );
+		if ( $id ) {
 			$map[ $file ] = array(
-				'id'  => (int) $ids[0],
-				'url' => (string) wp_get_attachment_url( (int) $ids[0] ),
+				'id'  => $id,
+				'url' => (string) wp_get_attachment_url( $id ),
 			);
 		}
 	}
@@ -808,7 +773,7 @@ function goede_hosting_seo_changes_check_content( $change, $map, $planned ) {
 				/* translators: %s: file names. */
 				return $blocked( sprintf( __( 'Afbeelding niet gevonden op deze site: %s.', 'goede-hosting' ), implode( ', ', $missing ) ) );
 			}
-			$new = goede_hosting_seo_changes_tokens( $change['new'], $map );
+			$new = goede_hosting_media_tokens( $change['new'], $map );
 			if ( trim( $post->post_content ) === trim( $new ) || goede_hosting_seo_changes_logged( $change, sha1( $post->post_content ) ) ) {
 				$change['status'] = 'done';
 			} elseif ( ! hash_equals( $change['old_sha1'], sha1( $post->post_content ) ) ) {
@@ -1180,7 +1145,7 @@ function goede_hosting_seo_changes_apply_one( $change, $map ) {
 		case 'replace':
 		case 'content':
 			$post = get_post( $change['target'] );
-			$new  = 'replace' === $change['type'] ? goede_hosting_seo_changes_replace( $post->post_content, $change['old'], $change['new'] ) : goede_hosting_seo_changes_tokens( $change['new'], $map );
+			$new  = 'replace' === $change['type'] ? goede_hosting_seo_changes_replace( $post->post_content, $change['old'], $change['new'] ) : goede_hosting_media_tokens( $change['new'], $map );
 			if ( is_wp_error( $new ) ) {
 				return $new;
 			}
@@ -1206,7 +1171,7 @@ function goede_hosting_seo_changes_apply_one( $change, $map ) {
 					'post_name'    => sanitize_title( $slug ),
 					'post_parent'  => $parent ? (int) $parent->ID : 0,
 					'menu_order'   => $change['menu_order'],
-					'post_content' => wp_slash( goede_hosting_seo_changes_tokens( $change['content'], $map ) ),
+					'post_content' => wp_slash( goede_hosting_media_tokens( $change['content'], $map ) ),
 				),
 				true
 			);

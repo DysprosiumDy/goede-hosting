@@ -108,7 +108,7 @@ function goede_hosting_seo_site_profiles() {
  */
 function goede_hosting_seo_site_chrome_html() {
 	$html = '';
-	if ( function_exists( 'wp_is_block_theme' ) && wp_is_block_theme() ) {
+	if ( wp_is_block_theme() ) {
 		foreach ( array( 'header', 'footer' ) as $part ) {
 			$template = get_block_template( get_stylesheet() . '//' . $part, 'wp_template_part' );
 			if ( $template && '' !== (string) $template->content ) {

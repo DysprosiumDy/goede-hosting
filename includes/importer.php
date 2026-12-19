@@ -166,11 +166,9 @@ function goede_hosting_importer_forget() {
  *
  * The temp dir is only used when it is private (goede_hosting_importer_private_dir()).
  *
- * @param bool $legacy Also the uploads root itself, where 1.1.0 put its temp dirs
- *                     (only for cleaning up, never for new dirs).
  * @return string[]
  */
-function goede_hosting_importer_bases( $legacy = false ) {
+function goede_hosting_importer_bases() {
 	$bases = array();
 	$temp  = get_temp_dir();
 	if ( $temp ) {
@@ -180,11 +178,7 @@ function goede_hosting_importer_bases( $legacy = false ) {
 	}
 	$uploads = wp_upload_dir( null, false );
 	if ( empty( $uploads['error'] ) && ! empty( $uploads['basedir'] ) ) {
-		$root    = untrailingslashit( wp_normalize_path( $uploads['basedir'] ) );
-		$bases[] = $root . '/.ht-goedehosting-import';
-		if ( $legacy ) {
-			$bases[] = $root;
-		}
+		$bases[] = untrailingslashit( wp_normalize_path( $uploads['basedir'] ) ) . '/.ht-goedehosting-import';
 	}
 	return $bases;
 }
@@ -287,7 +281,7 @@ function goede_hosting_importer_rmdir( $dir ) {
 		return;
 	}
 	$dir = wp_normalize_path( $dir );
-	if ( ! in_array( dirname( $dir ), goede_hosting_importer_bases( true ), true ) || ! preg_match( '/^goedehosting-import-[a-z0-9]{24}$/', basename( $dir ) ) || ! is_dir( $dir ) || is_link( $dir ) ) {
+	if ( ! in_array( dirname( $dir ), goede_hosting_importer_bases(), true ) || ! preg_match( '/^goedehosting-import-[a-z0-9]{24}$/', basename( $dir ) ) || ! is_dir( $dir ) || is_link( $dir ) ) {
 		return;
 	}
 	$items = new RecursiveIteratorIterator(
@@ -308,7 +302,7 @@ function goede_hosting_importer_rmdir( $dir ) {
  * Deletes temp dirs older than an hour (their transient has expired).
  */
 function goede_hosting_importer_cleanup_stale() {
-	foreach ( goede_hosting_importer_bases( true ) as $base ) {
+	foreach ( goede_hosting_importer_bases() as $base ) {
 		$dirs = is_dir( $base ) ? glob( $base . '/goedehosting-import-*', GLOB_ONLYDIR ) : false;
 		if ( ! is_array( $dirs ) ) {
 			continue;
@@ -661,7 +655,7 @@ function goede_hosting_importer_read_package( $dir ) {
 			file_put_contents( $path, $clean );
 		} else {
 			// The content must really be the image type the extension claims.
-			$size = function_exists( 'wp_getimagesize' ) ? wp_getimagesize( $path ) : getimagesize( $path );
+			$size = wp_getimagesize( $path );
 			if ( ! is_array( $size ) || empty( $size['mime'] ) || $size['mime'] !== $types[ $ext ] ) {
 				/* translators: %s: file name */
 				return new WP_Error( 'goedehosting_import_media', sprintf( __( 'Mediabestand is geen geldige afbeelding van het juiste type: %s', 'goede-hosting' ), $file ) );
@@ -849,28 +843,6 @@ function goede_hosting_importer_page_action( $page ) {
 		'post'           => $post,
 		'never_imported' => '' === $stored,
 	);
-}
-
-/**
- * Attachment ID already imported with this sha1, or 0.
- *
- * @param string $hash sha1 of the file.
- * @return int
- */
-function goede_hosting_importer_find_media( $hash ) {
-	$ids = get_posts(
-		array(
-			'post_type'        => 'attachment',
-			'post_status'      => 'any',
-			'numberposts'      => 1,
-			'fields'           => 'ids',
-			'no_found_rows'    => true,
-			'suppress_filters' => true,
-			'meta_key'         => '_goedehosting_import_hash', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
-			'meta_value'       => $hash, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
-		)
-	);
-	return $ids ? (int) $ids[0] : 0;
 }
 
 // -----------------------------------------------------------------------------
@@ -1081,33 +1053,6 @@ function goede_hosting_importer_sideload( $item ) {
 }
 
 /**
- * Replaces the media tokens in block markup.
- * "{{media-id:x}}" (quoted, in block attributes) becomes the bare number,
- * {{media-id:x}} the number and {{media:x}} the attachment URL.
- *
- * @param string $content Block markup.
- * @param array  $map     file => array( id, url ).
- * @return string
- */
-function goede_hosting_importer_replace_tokens( $content, $map ) {
-	return (string) preg_replace_callback(
-		'/"\{\{media-id:([^}"]+)\}\}"|\{\{media-id:([^}"]+)\}\}|\{\{media:([^}"]+)\}\}/',
-		function ( $m ) use ( $map ) {
-			if ( isset( $m[1] ) && '' !== $m[1] ) {
-				return (string) ( isset( $map[ $m[1] ] ) ? (int) $map[ $m[1] ]['id'] : 0 );
-			}
-			if ( isset( $m[2] ) && '' !== $m[2] ) {
-				return (string) ( isset( $map[ $m[2] ] ) ? (int) $map[ $m[2] ]['id'] : 0 );
-			}
-			$file = isset( $m[3] ) ? $m[3] : '';
-			// Safe inside JSON strings and HTML attributes alike.
-			return isset( $map[ $file ] ) ? str_replace( array( '"', '\\', '<', '>' ), '', $map[ $file ]['url'] ) : '';
-		},
-		$content
-	);
-}
-
-/**
  * Runs the import.
  *
  * @param string $dir          Temp dir.
@@ -1141,7 +1086,7 @@ function goede_hosting_importer_run( $dir, $include_keys, $overwrite ) {
 	// Media first, so the pages can point to them.
 	$map = array();
 	foreach ( $package['media'] as $file => $item ) {
-		$id = goede_hosting_importer_find_media( $item['hash'] );
+		$id = goede_hosting_media_by_hash( $item['hash'] );
 		if ( $id ) {
 			++$result['media_old'];
 			if ( '' === (string) get_post_meta( $id, '_goedehosting_import_file', true ) ) {
@@ -1179,7 +1124,7 @@ function goede_hosting_importer_run( $dir, $include_keys, $overwrite ) {
 			continue;
 		}
 
-		$content   = goede_hosting_importer_replace_tokens( $page['content'], $map );
+		$content   = goede_hosting_media_tokens( $page['content'], $map );
 		$parent_id = null === $page['parent'] ? 0 : ( isset( $ids[ $page['parent'] ] ) ? (int) $ids[ $page['parent'] ] : 0 );
 		$data      = array(
 			'post_type'     => 'page',
@@ -1427,7 +1372,7 @@ function goede_hosting_importer_render_preview( $state ) {
 		echo '<th scope="col">' . esc_html__( 'Status', 'goede-hosting' ) . '</th>';
 		echo '</tr></thead><tbody>';
 		foreach ( $package['media'] as $file => $item ) {
-			$id = goede_hosting_importer_find_media( $item['hash'] );
+			$id = goede_hosting_media_by_hash( $item['hash'] );
 			echo '<tr><td><code>' . esc_html( $file ) . '</code></td><td>' . esc_html( $item['alt'] ) . '</td><td>';
 			if ( $id ) {
 				echo '<span class="goede-hosting-importer__status is-update">' . esc_html__( 'al aanwezig', 'goede-hosting' ) . '</span>';
