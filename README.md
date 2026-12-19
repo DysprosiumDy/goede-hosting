@@ -229,32 +229,29 @@ inhoudspakket*, *Uit SEO-wijzigingen*, *Automatische tekst* (a copied automatic 
   - Refused: a text replacement that doesn't match exactly once, changes the page's blocks or makes their attributes
     invalid JSON; an empty alt text; a redirect code other than 301, 302, 307 or 410; an id used more than once; two
     changes of the same field, alt text, redirect source or page content; a field of the wrong type; a page address
-    that is only a query or anchor; a redirect that makes a loop (also over several of the site's redirects); a new
-    page whose address WordPress would write differently (`/über-ons/` → `/uber-ons/`). Rights as by hand: editing the
-    page or image; redirects need `manage_options`, noindex the advanced SEO capability, new pages `edit_pages` (as a
-    draft without `publish_pages`); undo checks the same (a new page: `delete_post`). A new page at a published
-    post's address is *Gewijzigd*.
+    that is only a query or anchor; a new page whose address WordPress would write differently (`/über-ons/` →
+    `/uber-ons/`). Redirect loops are refused by Doorverwijzingen itself (A → A, A → B → A); longer loops are not
+    looked for. A new page at a published post's address is *Gewijzigd*.
   - *Gewijzigd* with a reason: another SEO plugin is active (Yoast etc. override title, description and noindex),
     someone has the page open in the editor, a redirect from an address where a published page lives (it would hide
-    it). A change that turned into *Gewijzigd* after the preview is skipped (the preview posts what it showed).
+    it). A ticked change is applied as the site is at that moment: changes are checked again, not compared with the
+    preview.
   - Pages are found by path (also on a site in a subfolder) and images by any of their addresses (a size, `-scaled`, a
     `.jpg.webp` copy), so a file also works on a copy of the site (after confirming the other address).
   - One run at a time (option `goede_hosting_seo_changes_lock`; a lock older than ten minutes, left by a run that
-    stopped, is taken over with a compare-and-set). A page's content is checked after saving, also a new page's: when
-    WordPress filtered it (a user without `unfiltered_html`), the page is put back (a new page deleted) and the change
-    fails. Values are stored with their backslashes. During a run pages make
-    no revision per change: the version from before the run and the result are kept as revisions.
-  - Every applied change is logged at once (option `goede_hosting_seo_changes_log`, last 20 imports, at most 2 MB): a
-    field's previous value, a replacement's place and old text (not the page), a content change's previous content
-    (gzip-compressed from 2 KB). A page change is logged just *before* the page is saved, so a run that stops halfway
-    can always be undone (an item whose save never happened shows as already undone). When the log can't be written,
-    that change is put back and the run stops. When a run pushes older imports out of the log, the result says which. Changes are matched to the log by id
-    and a fingerprint of what they do, so a later file reusing an id isn't taken as done.
-  - Undo per change, newest first, each checked again just before; the undo screen judges changes on one page as undo
-    will (the second of two replacements first; the first can also be undone alone). A replacement changed since puts
-    back only its own text. A change that failed to undo stays in the log, with its reason shown. A second click on
-    *Toepassen* shows the first click's result.
+    stopped, is taken over). Values are stored with their backslashes. During a run pages make no revision per
+    change: the version from before the run and the result are kept as revisions.
+  - Every applied change is logged right after it is made (option `goede_hosting_seo_changes_log`: the last 20
+    imports, fewer when they pass 2 MB): a field's previous value, a replacement's place and old text, a content
+    change's previous content. When the log can't be written, that change is put back and the run stops. Changes are
+    matched to the log by id and a fingerprint of what they do, so a later file reusing an id isn't taken as done.
+  - Undo is per import (*Import terugdraaien*): every change still as the import left it goes back, newest first; a
+    change edited since stays as it is and is listed (put it back by hand; pages: their revisions). Running undo again
+    later only tries what is left. A second click on *Toepassen* shows the first click's result.
     Fields set this way are marked *Uit SEO-wijzigingen*.
+  - Limits, on purpose (backups and page revisions cover them): a run that PHP stops halfway may leave its last change
+    unlogged; content WordPress filters on saving (users without `unfiltered_html`; administrators on a single site
+    have it) is saved filtered and then shows as changed, so undo leaves it.
 - **Go-live checklist** at the top of Goede Hosting > SEO: search engines allowed, permalinks, Search Console code,
   home page description, social image, site icon, privacy page, company details for the schema; links to fix each,
   and to submit the sitemap in Search Console and Bing.
@@ -449,32 +446,32 @@ Goede Hosting > Afbeeldingen (administrators). Lighter images through **WebP cop
   The copies are not media items: the library shows each image once; its edit screen shows *WebP-kopie: 774 KB → 363 KB*.
 - **When:** when WordPress saves an image's data (upload, edit, regenerate, media replace) the image goes in a queue
   (option `goede_hosting_images_queue`); one WP-Cron job (`goede_hosting_images_drain`) converts for ~20 seconds per run
-  and plans its next run *before* converting (so PHP stopping on an image doesn't stop the queue), so uploading is
-  not slower. New images only with *Nieuwe uploads* on;
-  an image that already has copies always, so its copies never show an old picture: it is marked `stale` at that
-  moment (and `changed` counts up, so a conversion running meanwhile keeps the mark and the image is queued once
-  more), and until the new copies are there visitors get the original. Page views need no extra file checks for this.
-  The page shows images waiting for new copies, and puts them back in the queue when needed (e.g. after the module
-  was off).
-  (A file overwritten outside WordPress, e.g. by FTP, isn't noticed until *Alles opnieuw maken*.) Without visitors WP-Cron doesn't
-  run; on Plesk a real cron for `wp-cron.php` avoids that.
+  and plans its next run first, so uploading is not slower. New images only with *Nieuwe uploads* on; an image that
+  already has copies always, so its copies never show an old picture: it is marked `stale` at that moment, and until
+  the new copies are there visitors get the original (page views need no extra file checks for this). The page shows
+  images waiting for new copies, and puts them back in the queue when needed (e.g. after the module was off). Without
+  visitors WP-Cron doesn't run; on Plesk a real cron for `wp-cron.php` avoids that.
 - **Buttons** (REST `POST goede-hosting/v1/images/batch`, about 8 seconds a call, a second's pause between calls):
   *Bestaande afbeeldingen lichter maken* (images without copies), *Mislukte afbeeldingen opnieuw proberen*, *Alles
   opnieuw maken* (every image again: after a quality change, the page counts images made with another quality, or after
   a move without the `.webp` files) and *Alle WebP-kopieën verwijderen*.
-- **Failures:** an image is marked busy while it is converted; for two minutes no other request converts it. One whose
-  conversion keeps stopping PHP (memory, time) is given up after two tries (*Afgebroken*), also during *opnieuw
-  proberen* and *Alles opnieuw maken*, so those always get past it; clicking a stopped batch again goes on where it
-  stopped. A missing size file is reported but doesn't stop the other copies being served. A missing
-  file is reported. Uploads may not take a copy's name (`foto.jpg.webp` becomes `foto-jpg.webp`; also `.jpe`, `.png`,
-  `.gif`); a file at a copy's name is only replaced or deleted when no other media item owns it. Copies of an earlier
-  version whose original is gone are removed.
+- **Failures:** an image is marked `busy` (with the error *Niet afgemaakt*) before it is converted, and the mark is
+  cleared after. When PHP stops on an image (memory, time), the mark stays: the image counts as failed, the queue
+  leaves it alone, and only *Mislukte afbeeldingen opnieuw proberen* tries it again. A missing size file is reported
+  but doesn't stop the other copies being served. Uploads may not take a copy's name (`foto.jpg.webp` becomes
+  `foto-jpg.webp`; also `.jpe`, `.png`, `.gif`); a file at a copy's name is only replaced or deleted when the image's
+  record made it, any other file there is reported. When an edited image no longer has a file, that file's copy goes
+  (old links to it get the original).
+- **Limits, on purpose:** a file overwritten outside WordPress (FTP) isn't noticed until *Alles opnieuw maken*; an image
+  edited during the seconds of its own conversion may keep copies of the version before (*Alles opnieuw maken* fixes
+  it); a conversion killed mid-way can leave a `.gh-tmp-…` file next to the image (never served).
 - **Originals are never changed** and keep their addresses (links in e-mails, Google Images).
 - **Visitors get the copies**: the filters `wp_get_attachment_image_src`, `wp_calculate_image_srcset` and
   `wp_content_img_tag` (content, templates and template parts) put the `.webp` address in the page, only while the
-  image isn't marked stale and the copy of its full size is on disk (one file check per image per page view). An
-  `<img>` in content without its `wp-image-<id>` class is matched to its media item once (option
-  `goede_hosting_images_urls`, forgotten when images change), so it costs no file checks either. Not in the admin, the REST API (the editor keeps storing
+  image isn't marked stale, the copy of its full size is on disk (one file check per image per page view), and the
+  address is in the image's own folder on this site (old addresses in content, e.g. of an old site, stay as they
+  are). An `<img>` in content without its `wp-image-<id>` class is left as it is (WordPress gives those no srcset
+  either). Copies are written under a temporary name and renamed, so a half-written copy is never served. Not in the admin, the REST API (the editor keeps storing
   the original addresses), AJAX, cron, feeds (e-mail programs) or `<head>` (social previews and schema keep the JPEG).
   A `.webp` address still gets its width, height and srcset (`wp_image_src_get_dimensions`). Filter
   `goede_hosting_images_serve_webp` (false: originals). Images that don't go through WordPress (CSS backgrounds such
@@ -486,9 +483,8 @@ Goede Hosting > Afbeeldingen (administrators). Lighter images through **WebP cop
   (`uninstall.php`; it also removes the SEO change log; settings, forms, SEO fields and redirects stay). Nginx's page
   cache needs no clearing (Plesk keeps pages ~5 seconds).
 - The record per image is post meta `_goede_hosting_webp` (`q`: quality; `files`: name → bytes before, bytes after
-  (0 = not kept) and the original's mtime; `old`: files of an earlier version of an edited image, whose copies stay
-  for old links; `error`; `busy`/`tries` while converting; `stale`/`changed` after a change until the new copies
-  are made; `q` only for images with JPEG files). Records of images no longer in the database don't count. Counts are SQL counts; the status page reads the records
+  (0 = not kept) and the original's mtime; `error`; `busy` while converting; `stale` after a change until the new
+  copies are made; `q` only for images with JPEG files). Records of images no longer in the database don't count. Counts are SQL counts; the status page reads the records
   in chunks of 500. Needs GD or Imagick with WebP; without it the page says so and nothing is made.
 
 ## Footer blocks (always on)

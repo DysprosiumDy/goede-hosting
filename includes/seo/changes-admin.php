@@ -97,9 +97,8 @@ function goede_hosting_seo_changes_handle_apply() {
 		exit;
 	}
 	$chosen = array_map( 'strval', array_filter( (array) wp_unslash( $_POST['apply'] ?? array() ), 'is_scalar' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the file.
-	$seen   = array_map( 'strval', array_filter( (array) wp_unslash( $_POST['seen'] ?? array() ), 'is_scalar' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with status names.
 	// phpcs:enable
-	$result = goede_hosting_seo_changes_apply( $file, $chosen, $seen );
+	$result = goede_hosting_seo_changes_apply( $file, $chosen );
 	if ( is_wp_error( $result ) ) {
 		goede_hosting_seo_flash( 'overview', $result->get_error_message(), 'error' );
 		wp_safe_redirect( goede_hosting_seo_changes_url() );
@@ -113,16 +112,14 @@ function goede_hosting_seo_changes_handle_apply() {
 add_action( 'admin_post_gh_seo_changes_apply', 'goede_hosting_seo_changes_handle_apply' );
 
 /**
- * Undo the chosen items of a logged import.
+ * Undo a logged import.
  */
 function goede_hosting_seo_changes_handle_undo() {
 	goede_hosting_seo_admin_guard( 'gh_seo_changes_undo' );
 	// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in goede_hosting_seo_admin_guard().
 	$log_id = sanitize_text_field( wp_unslash( $_POST['log'] ?? '' ) );
-	$chosen = array_map( 'strval', array_filter( (array) wp_unslash( $_POST['undo'] ?? array() ), 'is_scalar' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with the IDs in the log.
-	$seen   = array_map( 'strval', array_filter( (array) wp_unslash( $_POST['seen'] ?? array() ), 'is_scalar' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with status names.
 	// phpcs:enable
-	$result = goede_hosting_seo_changes_undo( $log_id, $chosen, $seen );
+	$result = goede_hosting_seo_changes_undo( $log_id );
 	if ( is_wp_error( $result ) ) {
 		goede_hosting_seo_flash( 'overview', $result->get_error_message(), 'error' );
 	} else {
@@ -133,7 +130,7 @@ function goede_hosting_seo_changes_handle_undo() {
 		);
 		foreach ( $result['skipped'] as $id => $why ) {
 			/* translators: 1: change id, 2: why it was not undone. */
-			$message .= ' ' . sprintf( __( 'Niet teruggedraaid: %1$s (%2$s)', 'goede-hosting' ), $id, $why );
+			$message .= ' ' . sprintf( __( 'Blijft staan: %1$s. %2$s', 'goede-hosting' ), $id, $why );
 		}
 		goede_hosting_seo_flash( 'overview', $message, $result['skipped'] ? 'warning' : 'success' );
 	}
@@ -299,7 +296,6 @@ function goede_hosting_seo_changes_render_preview( $file ) {
 			echo '<input type="checkbox" name="apply[]" value="' . $id . '" checked aria-label="' . esc_attr__( 'Toepassen', 'goede-hosting' ) . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 		} elseif ( 'conflict' === $change['status'] ) {
 			echo '<input type="checkbox" name="apply[]" value="' . $id . '" aria-label="' . esc_attr__( 'Toepassen', 'goede-hosting' ) . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
-			echo '<input type="hidden" name="seen[' . $id . ']" value="conflict">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 		}
 		echo '</th><td>' . esc_html( $types[ $change['type'] ] ?? $change['type'] );
 		if ( '' !== $change['note'] ) {
@@ -370,10 +366,6 @@ function goede_hosting_seo_changes_render_result() {
 		}
 	}
 	echo '</p></div>';
-	if ( ! empty( $result['dropped'] ) ) {
-		/* translators: %s: imports with their date. */
-		echo '<div class="notice notice-warning"><p>' . esc_html( sprintf( __( 'Het logboek werd te groot. Deze oudere imports zijn eruit gehaald en kunnen niet meer worden teruggedraaid (de revisies van de pagina\'s blijven): %s.', 'goede-hosting' ), implode( ', ', $result['dropped'] ) ) ) . '</p></div>';
-	}
 }
 
 /**
@@ -419,36 +411,34 @@ function goede_hosting_seo_changes_render_undo( $log_id ) {
 		echo '<p>' . esc_html__( 'Deze import staat niet (meer) in het logboek.', 'goede-hosting' ) . '</p>';
 		return;
 	}
-	$labels = goede_hosting_seo_changes_status_labels();
 	$types  = goede_hosting_seo_changes_types();
+	$labels = array(
+		'ready'   => array( __( 'Gaat terug', 'goede-hosting' ), '#00a32a' ),
+		'done'    => array( __( 'Teruggedraaid', 'goede-hosting' ), '#50575e' ),
+		'changed' => array( __( 'Blijft staan', 'goede-hosting' ), '#b26200' ),
+		'gone'    => array( __( 'Niet meer gevonden', 'goede-hosting' ), '#d63638' ),
+	);
+	$items  = goede_hosting_seo_changes_undo_check( $entry );
 	/* translators: 1: file title, 2: date. */
 	echo '<h2>' . esc_html( sprintf( __( 'Terugdraaien: %1$s (%2$s)', 'goede-hosting' ), $entry['title'], wp_date( 'j F Y H:i', strtotime( $entry['date'] ) ) ) ) . '</h2>';
-	echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_seo_changes_undo"><input type="hidden" name="log" value="' . esc_attr( $entry['id'] ) . '">';
-	wp_nonce_field( 'gh_seo_changes_undo' );
-	echo '<table class="widefat striped" style="max-width:900px"><thead><tr><td class="check-column"></td><th>' . esc_html__( 'Wijziging', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Waar', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Status', 'goede-hosting' ) . '</th></tr></thead><tbody>';
-	foreach ( goede_hosting_seo_changes_undo_check( $entry ) as $item ) {
-		$id = esc_attr( $item['id'] );
-		echo '<tr><th scope="row" class="check-column">';
-		if ( 'ready' === $item['status'] ) {
-			echo '<input type="checkbox" name="undo[]" value="' . $id . '" checked>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
-			if ( ! empty( $item['chain'] ) ) {
-				echo '<input type="hidden" name="seen[' . $id . ']" value="chain">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
-			}
-		} elseif ( 'conflict' === $item['status'] ) {
-			echo '<input type="checkbox" name="undo[]" value="' . $id . '">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
-			echo '<input type="hidden" name="seen[' . $id . ']" value="conflict">'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
-		}
-		$label = 'done' === $item['status'] ? array( __( 'Teruggedraaid', 'goede-hosting' ), '#50575e' ) : $labels[ $item['status'] ];
-		echo '</th><td>' . esc_html( $types[ $item['type'] ] ?? $item['type'] ) . '</td><td>' . esc_html( $item['label'] ) . '</td><td><strong style="color:' . esc_attr( $label[1] ) . '">' . esc_html( 'ready' === $item['status'] ? __( 'Kan terug', 'goede-hosting' ) : $label[0] ) . '</strong>';
+	echo '<p>' . esc_html__( 'Terugdraaien zet elke wijziging van deze import terug die nog is zoals de import haar achterliet. Wat sindsdien is aangepast, blijft staan. Nieuwe pagina\'s gaan naar de prullenbak.', 'goede-hosting' ) . '</p>';
+	echo '<table class="widefat striped" style="max-width:900px"><thead><tr><th>' . esc_html__( 'Wijziging', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Waar', 'goede-hosting' ) . '</th><th>' . esc_html__( 'Status', 'goede-hosting' ) . '</th></tr></thead><tbody>';
+	foreach ( $items as $item ) {
+		$label = $labels[ $item['status'] ];
+		echo '<tr><td>' . esc_html( $types[ $item['type'] ] ?? $item['type'] ) . '</td><td>' . esc_html( $item['label'] ) . '</td><td><strong style="color:' . esc_attr( $label[1] ) . '">' . esc_html( $label[0] ) . '</strong>';
 		if ( '' !== $item['reason'] ) {
 			echo '<br><span class="description">' . esc_html( $item['reason'] ) . '</span>';
 		}
 		echo '</td></tr>';
 	}
-	echo '</tbody></table><p class="description">' . esc_html__( 'Nieuwe pagina\'s gaan naar de prullenbak; pagina-inhoud krijgt de vorige versie terug.', 'goede-hosting' ) . '</p><p>';
-	submit_button( __( 'Aangevinkte wijzigingen terugdraaien', 'goede-hosting' ), 'primary', 'submit', false );
-	echo '</p></form>';
-	goede_hosting_seo_changes_toggle_script( 'undo[]' );
+	echo '</tbody></table>';
+	if ( in_array( 'ready', array_column( $items, 'status' ), true ) ) {
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="gh_seo_changes_undo"><input type="hidden" name="log" value="' . esc_attr( $entry['id'] ) . '">';
+		wp_nonce_field( 'gh_seo_changes_undo' );
+		echo '<p>';
+		submit_button( __( 'Import terugdraaien', 'goede-hosting' ), 'primary', 'submit', false );
+		echo '</p></form>';
+	}
 }
 
 /**

@@ -53,7 +53,7 @@ function goede_hosting_images_dir( $id ) {
 }
 
 /**
- * Deletes the WebP copies of an image (current and older file names) and its record.
+ * Deletes the WebP copies of an image (the files its record made) and its record.
  *
  * @param int $id Attachment ID.
  */
@@ -61,12 +61,9 @@ function goede_hosting_images_delete_copies( $id ) {
 	$record = goede_hosting_images_record( $id );
 	$dir    = goede_hosting_images_dir( $id );
 	if ( '' !== $dir ) {
-		$names = array_merge( array_keys( (array) ( $record['files'] ?? array() ) ), array_keys( (array) ( $record['old'] ?? array() ) ) );
-		foreach ( $names as $name ) {
-			$copy = goede_hosting_images_copy_name( $dir . '/' . wp_basename( (string) $name ) );
-			// Never another media item's own .webp file that happens to have a copy's name.
-			if ( file_exists( $copy ) && in_array( goede_hosting_images_file_owner( $copy ), array( 0, (int) $id ), true ) ) {
-				wp_delete_file( $copy );
+		foreach ( (array) ( $record['files'] ?? array() ) as $name => $sizes ) {
+			if ( ! empty( $sizes[1] ) ) {
+				wp_delete_file( goede_hosting_images_copy_name( $dir . '/' . wp_basename( (string) $name ) ) );
 			}
 		}
 	}
@@ -102,23 +99,6 @@ function goede_hosting_images_on_change( $data, $id ) {
 add_filter( 'wp_update_attachment_metadata', 'goede_hosting_images_on_change', 20, 2 );
 
 /**
- * The media item that owns a file in the uploads folder (an upload of that exact name), or 0.
- *
- * @param string $path Path of the file.
- * @return int Attachment ID.
- */
-function goede_hosting_images_file_owner( $path ) {
-	global $wpdb;
-	$base = realpath( wp_get_upload_dir()['basedir'] );
-	$base = $base ? trailingslashit( wp_normalize_path( $base ) ) : '';
-	$path = wp_normalize_path( (string) $path );
-	if ( '' === $base || 0 !== strpos( $path, $base ) ) {
-		return 0;
-	}
-	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_wp_attached_file' AND meta_value = %s LIMIT 1", substr( $path, strlen( $base ) ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one lookup per new copy.
-}
-
-/**
  * Removes every WebP copy, record and setting of the module (uninstall.php).
  */
 function goede_hosting_images_uninstall() {
@@ -131,7 +111,7 @@ function goede_hosting_images_uninstall() {
 	} while ( $ids );
 	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s", GOEDE_HOSTING_IMAGES_META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- rows without a post (post_id 0), which delete_post_meta() can't reach.
 	delete_option( 'goede_hosting_images' );
-	delete_option( 'goede_hosting_images_urls' );
+	delete_option( 'goede_hosting_images_urls' ); // Test builds of 1.3.0 stored addresses here.
 	delete_option( GOEDE_HOSTING_IMAGES_QUEUE );
 	goede_hosting_images_deactivate();
 }

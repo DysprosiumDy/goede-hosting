@@ -191,11 +191,7 @@ function goede_hosting_images_submitbox( $post ) {
 	}
 	$file  = wp_basename( (string) get_attached_file( $post->ID ) );
 	$sizes = $record['files'][ $file ] ?? null;
-	if ( goede_hosting_images_stalled( $record ) ) {
-		$text = __( 'WebP-kopie: fout (afgebroken; probeer het opnieuw op Goede Hosting > Afbeeldingen)', 'goede-hosting' );
-	} elseif ( ! empty( $record['busy'] ) ) {
-		$text = __( 'WebP-kopie: wordt gemaakt…', 'goede-hosting' );
-	} elseif ( '' !== ( $record['error'] ?? '' ) ) {
+	if ( '' !== ( $record['error'] ?? '' ) ) {
 		/* translators: %s: error message. */
 		$text = sprintf( __( 'WebP-kopie: fout (%s)', 'goede-hosting' ), $record['error'] );
 	} elseif ( ! empty( $sizes[1] ) ) {
