@@ -89,7 +89,7 @@ function goede_hosting_images_needs_copy( $entry, $size, $mtime, $copy_exists ) 
 		return true;
 	}
 	// The original was replaced under the same name (Enable Media Replace, regenerated sizes).
-	if ( (int) $entry[0] !== (int) $size || ( isset( $entry[2] ) && (int) $entry[2] !== (int) $mtime ) ) {
+	if ( (int) $entry[0] !== (int) $size || (int) $entry[2] !== (int) $mtime ) {
 		return true;
 	}
 	return ! empty( $entry[1] ) && ! $copy_exists;
@@ -98,7 +98,7 @@ function goede_hosting_images_needs_copy( $entry, $size, $mtime, $copy_exists ) 
 /**
  * The bytes saved by the copies of one or more images.
  *
- * @param array $records Records as stored per image: array( 'files' => array( name => array( from, to ) ) ).
+ * @param array $records Records as stored per image: array( 'files' => array( name => array( from, to, mtime ) ) ).
  *                       A "to" of 0 means no copy was kept (the WebP was not smaller).
  * @return array from (bytes of the originals that have a copy), to (bytes of those copies), copies, skipped.
  */

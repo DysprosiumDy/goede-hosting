@@ -301,7 +301,7 @@ check( 'undo: everything undone newest first; the edited alt text stays', array(
 check( 'undo: everything back', array( get_post( $gh_page )->post_content, get_post( $gh_page2 )->post_content, get_post_meta( $gh_page, '_gh_seo_title', true ), (bool) get_post_meta( $gh_page2, '_gh_seo_noindex', true ), goede_hosting_redirect_find_source( '/gh-oud?p=1' ), goede_hosting_redirect_find_source( '/gh-weg' ), get_post_status( $kind ) ), array( $before, $before2, '', false, 0, 0, 'trash' ) );
 check( 'undo: a second undo changes nothing', goede_hosting_seo_changes_undo( $result['log'] )['undone'], array() );
 update_post_meta( $image, '_wp_attachment_image_alt', '' );
-check( 'undo: the page got a revision of before and after, not one per change', count( wp_get_post_revisions( $gh_page ) ) <= 4, true );
+check( 'import: the page\'s version from before the import is kept as a revision', in_array( $before, wp_list_pluck( wp_get_post_revisions( $gh_page ), 'post_content' ), true ), true );
 
 // Input that must not reach the front page or crash.
 $bad = $parse(

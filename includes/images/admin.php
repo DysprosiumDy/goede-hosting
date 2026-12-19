@@ -35,13 +35,14 @@ function goede_hosting_images_page() {
 	$settings = goede_hosting_images_settings();
 	$status   = goede_hosting_images_status();
 	$editor   = _wp_image_editor_choose( array( 'mime_type' => 'image/jpeg' ) );
-	// Images waiting for new copies are in the queue and its cron job is planned (after the module was off, or a
-	// queue entry was lost).
-	if ( $status['stale'] && goede_hosting_images_supported() ) {
-		foreach ( array_slice( $status['stale'], 0, 500 ) as $stale ) {
-			goede_hosting_images_enqueue( $stale );
-		}
-	} elseif ( get_option( GOEDE_HOSTING_IMAGES_QUEUE ) && ! wp_next_scheduled( 'goede_hosting_images_drain' ) ) {
+	// Put images waiting for new copies back in the queue, and make sure its cron job is planned (after the module
+	// was off, or a queue entry was lost).
+	$queue = array_map( 'intval', (array) get_option( GOEDE_HOSTING_IMAGES_QUEUE, array() ) );
+	if ( $status['stale_ids'] && goede_hosting_images_supported() && array_diff( $status['stale_ids'], $queue ) ) {
+		$queue = array_values( array_unique( array_merge( $queue, $status['stale_ids'] ) ) );
+		update_option( GOEDE_HOSTING_IMAGES_QUEUE, $queue, false );
+	}
+	if ( $queue && ! wp_next_scheduled( 'goede_hosting_images_drain' ) ) {
 		wp_schedule_single_event( time() + 30, 'goede_hosting_images_drain' );
 	}
 
@@ -87,11 +88,11 @@ function goede_hosting_images_page() {
 			$settings['quality']
 		);
 	}
-	if ( $status['waiting'] ) {
+	if ( $status['stale_ids'] ) {
 		$rows[ __( 'Wachten op nieuwe kopieën', 'goede-hosting' ) ] = sprintf(
 			/* translators: %s: number of images. */
 			__( '%s (gewijzigd; tot de nieuwe kopieën klaar zijn, zien bezoekers het origineel)', 'goede-hosting' ),
-			number_format_i18n( $status['waiting'] )
+			number_format_i18n( count( $status['stale_ids'] ) )
 		);
 	}
 	if ( $status['errors'] ) {
@@ -166,7 +167,7 @@ function goede_hosting_images_assets( $hook ) {
 			array(
 				'confirmRemove' => __( 'Alle WebP-kopieën verwijderen? De site toont dan weer de originelen. Je kunt ze later opnieuw maken.', 'goede-hosting' ),
 				'confirmRedo'   => __( 'Alle WebP-kopieën opnieuw maken met de huidige instellingen? Dit kan bij veel afbeeldingen een tijd duren; laat de pagina open.', 'goede-hosting' ),
-				'stuck'         => __( 'Klik nog eens om verder te gaan waar het stopte. Een afbeelding die het omzetten steeds laat vastlopen, wordt na twee pogingen overgeslagen en staat dan bij de mislukte afbeeldingen.', 'goede-hosting' ),
+				'stuck'         => __( 'Klik nog eens om verder te gaan waar het stopte. Een afbeelding waarop het omzetten vastloopt, staat daarna bij de mislukte afbeeldingen.', 'goede-hosting' ),
 				/* translators: %d: number of images still to do. */
 				'busy'          => __( 'Bezig… nog %d te gaan.', 'goede-hosting' ),
 				'done'          => __( 'Klaar.', 'goede-hosting' ),

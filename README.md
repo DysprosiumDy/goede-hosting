@@ -239,8 +239,8 @@ inhoudspakket*, *Uit SEO-wijzigingen*, *Automatische tekst* (a copied automatic 
   - Pages are found by path (also on a site in a subfolder) and images by any of their addresses (a size, `-scaled`, a
     `.jpg.webp` copy), so a file also works on a copy of the site (after confirming the other address).
   - One run at a time (option `goede_hosting_seo_changes_lock`; a lock older than ten minutes, left by a run that
-    stopped, is taken over). Values are stored with their backslashes. During a run pages make no revision per
-    change: the version from before the run and the result are kept as revisions.
+    stopped, is taken over). Values are stored with their backslashes. Before each page save the page's current
+    version is kept as a revision (nothing extra when the latest revision already has it).
   - Every applied change is logged right after it is made (option `goede_hosting_seo_changes_log`: the last 20
     imports, fewer when they pass 2 MB): a field's previous value, a replacement's place and old text, a content
     change's previous content. When the log can't be written, that change is put back and the run stops. Changes are

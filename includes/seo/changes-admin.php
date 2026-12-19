@@ -60,7 +60,7 @@ function goede_hosting_seo_changes_handle_upload() {
 		if ( is_wp_error( $file ) ) {
 			goede_hosting_seo_flash( 'overview', $file->get_error_message(), 'error' );
 		} elseif ( ! set_transient( goede_hosting_seo_changes_key(), $file, 3 * HOUR_IN_SECONDS ) ) {
-				goede_hosting_seo_flash( 'overview', __( 'Het bestand kon niet worden bewaard voor de voorvertoning (te groot voor de cache van deze site?).', 'goede-hosting' ), 'error' );
+			goede_hosting_seo_flash( 'overview', __( 'Het bestand kon niet worden bewaard voor de voorvertoning (te groot voor de cache van deze site?).', 'goede-hosting' ), 'error' );
 		}
 	}
 	wp_safe_redirect( goede_hosting_seo_changes_url() );
@@ -74,13 +74,13 @@ add_action( 'admin_post_gh_seo_changes_upload', 'goede_hosting_seo_changes_handl
 function goede_hosting_seo_changes_handle_apply() {
 	goede_hosting_seo_admin_guard( 'gh_seo_changes_apply' );
 	// phpcs:disable WordPress.Security.NonceVerification.Missing -- checked in goede_hosting_seo_admin_guard().
-	$file = get_transient( goede_hosting_seo_changes_key() );
-	if ( isset( $_POST['cancel'] ) || ! is_array( $file ) ) {
+	if ( isset( $_POST['cancel'] ) ) {
 		delete_transient( goede_hosting_seo_changes_key() );
-		if ( isset( $_POST['cancel'] ) ) {
-			wp_safe_redirect( goede_hosting_seo_changes_url() );
-			exit;
-		}
+		wp_safe_redirect( goede_hosting_seo_changes_url() );
+		exit;
+	}
+	$file = get_transient( goede_hosting_seo_changes_key() );
+	if ( ! is_array( $file ) ) {
 		if ( get_transient( goede_hosting_seo_changes_key() . '_result' ) ) {
 			// A second click on Toepassen: the first one applied the file and its result waits to be shown.
 			wp_safe_redirect( goede_hosting_seo_changes_url( array( 'result' => 1 ) ) );
@@ -325,7 +325,7 @@ function goede_hosting_seo_changes_render_preview( $file ) {
 	echo ' ';
 	submit_button( __( 'Annuleren', 'goede-hosting' ), 'secondary', 'cancel', false );
 	echo '</p></form>';
-	goede_hosting_seo_changes_toggle_script( 'apply[]' );
+	goede_hosting_seo_changes_toggle_script();
 }
 
 /**
@@ -400,12 +400,7 @@ function goede_hosting_seo_changes_render_log() {
  * @param string $log_id Log ID.
  */
 function goede_hosting_seo_changes_render_undo( $log_id ) {
-	$entry = null;
-	foreach ( goede_hosting_seo_changes_log() as $candidate ) {
-		if ( $candidate['id'] === $log_id ) {
-			$entry = $candidate;
-		}
-	}
+	$entry = goede_hosting_seo_changes_log_entry( $log_id );
 	echo '<p><a href="' . esc_url( goede_hosting_seo_changes_url() ) . '">&larr; ' . esc_html__( 'Terug', 'goede-hosting' ) . '</a></p>';
 	if ( ! $entry ) {
 		echo '<p>' . esc_html__( 'Deze import staat niet (meer) in het logboek.', 'goede-hosting' ) . '</p>';
@@ -442,14 +437,12 @@ function goede_hosting_seo_changes_render_undo( $log_id ) {
 }
 
 /**
- * A small script for the form just printed: its main button is only active while a change is ticked.
- *
- * @param string $name Name of the checkboxes.
+ * A small script for the preview form just printed: its main button is only active while a change is ticked.
  */
-function goede_hosting_seo_changes_toggle_script( $name ) {
+function goede_hosting_seo_changes_toggle_script() {
 	wp_print_inline_script_tag(
-		'(function(){var f=document.currentScript.previousElementSibling,n=' . wp_json_encode( $name ) . ';if(!f)return;'
-		. 'var b=f.querySelector(\'input[type=submit][name=submit]\'),t=function(){b.disabled=!f.querySelector(\'input[name="\'+n+\'"]:checked\');};'
+		'(function(){var f=document.currentScript.previousElementSibling;if(!f)return;'
+		. 'var b=f.querySelector(\'input[type=submit][name=submit]\'),t=function(){b.disabled=!f.querySelector(\'input[name="apply[]"]:checked\');};'
 		. 'if(b){f.addEventListener(\'change\',t);t();}})();'
 	);
 }

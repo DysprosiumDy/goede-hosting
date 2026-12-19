@@ -47,8 +47,6 @@ add_action( 'deleted_post_meta', 'goede_hosting_images_record_changed', 10, 3 );
 /** Option with the module's settings. */
 const GOEDE_HOSTING_IMAGES_OPTION = 'goede_hosting_images';
 
-
-
 /**
  * The module's settings: quality (WebP quality 50-95, for JPEG) and auto (new uploads get copies).
  *
@@ -123,7 +121,6 @@ function goede_hosting_images_convert( $id, $args = array() ) {
 		unset( $files[ $gone ] );
 	}
 	$record = array(
-		'v'     => 2,
 		'files' => $files,
 		'error' => '',
 	);
@@ -350,16 +347,6 @@ function goede_hosting_images_drain() {
 	}
 }
 add_action( 'goede_hosting_images_drain', 'goede_hosting_images_drain' );
-
-/**
- * Events of the first test build (one per image) still planned: they go in the queue.
- *
- * @param int $id Attachment ID.
- */
-function goede_hosting_images_convert_later( $id ) {
-	goede_hosting_images_enqueue( (int) $id );
-}
-add_action( 'goede_hosting_images_convert_later', 'goede_hosting_images_convert_later' );
 
 // --- Serving the copies ------------------------------------------------------------------------------------------
 
@@ -594,10 +581,9 @@ function goede_hosting_images_is_failed( $record ) {
 /**
  * IDs of images whose conversion failed or never finished.
  *
- * @param int $limit Most IDs (0: all).
  * @return int[]
  */
-function goede_hosting_images_failed( $limit = 0 ) {
+function goede_hosting_images_failed() {
 	$ids   = array();
 	$after = 0;
 	do {
@@ -608,9 +594,9 @@ function goede_hosting_images_failed( $limit = 0 ) {
 				$ids[] = $id;
 			}
 		}
-		$more = 500 === count( $chunk ) && ( ! $limit || count( $ids ) < $limit );
+		$more = 500 === count( $chunk );
 	} while ( $more );
-	return $limit ? array_slice( $ids, 0, $limit ) : $ids;
+	return $ids;
 }
 
 /**
@@ -623,14 +609,13 @@ function goede_hosting_images_status() {
 	$status  = array_merge(
 		goede_hosting_images_counts(),
 		array(
-			'from'    => 0,
-			'to'      => 0,
-			'copies'  => 0,
-			'skipped' => 0,
-			'errors'  => 0,
-			'other_q' => 0,
-			'waiting' => 0,
-			'stale'   => array(),
+			'from'      => 0,
+			'to'        => 0,
+			'copies'    => 0,
+			'skipped'   => 0,
+			'errors'    => 0,
+			'other_q'   => 0,
+			'stale_ids' => array(),
 		)
 	);
 	$quality = goede_hosting_images_settings()['quality'];
@@ -645,8 +630,7 @@ function goede_hosting_images_status() {
 			$status['errors']  += goede_hosting_images_is_failed( $record ) ? 1 : 0;
 			$status['other_q'] += (int) ( $record['q'] ?? $quality ) !== $quality ? 1 : 0;
 			if ( ! empty( $record['stale'] ) && ! goede_hosting_images_is_failed( $record ) ) {
-				++$status['waiting']; // Changed, new copies not made yet: the originals are served.
-				$status['stale'][] = $id;
+				$status['stale_ids'][] = $id; // Changed, new copies not made yet: the originals are served.
 			}
 		}
 		$more = 500 === count( $chunk );
@@ -707,8 +691,6 @@ function goede_hosting_images_batch( $request ) {
 	$skip  = array_map( 'intval', (array) $request['skip'] );
 	$after = (int) $request['after'];
 	if ( 'remove' === $action ) {
-		// Rows without a post (post_id 0), which delete_post_meta() can't reach.
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE post_id = 0 AND meta_key = %s", GOEDE_HOSTING_IMAGES_META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$ids = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id > 0 LIMIT 50", GOEDE_HOSTING_IMAGES_META ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the module's own page, in batches.
 	} elseif ( 'retry' === $action ) {
 		$ids = array_slice( array_values( array_diff( goede_hosting_images_failed(), $skip ) ), 0, 10 );

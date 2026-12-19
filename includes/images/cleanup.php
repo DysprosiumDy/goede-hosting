@@ -16,7 +16,7 @@ defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/lib.php';
 
-/** Post meta with an image's record: v, q (quality), files (name => array( bytes before, bytes after, mtime )), old, error, busy, tries. */
+/** Post meta with an image's record: q (quality), files (name => array( bytes before, bytes after, mtime )), error, busy, stale. */
 const GOEDE_HOSTING_IMAGES_META = '_goede_hosting_webp';
 
 /** Option with the IDs of images waiting for conversion by WP-Cron (not autoloaded). */
@@ -111,7 +111,6 @@ function goede_hosting_images_uninstall() {
 	} while ( $ids );
 	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s", GOEDE_HOSTING_IMAGES_META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- rows without a post (post_id 0), which delete_post_meta() can't reach.
 	delete_option( 'goede_hosting_images' );
-	delete_option( 'goede_hosting_images_urls' ); // Test builds of 1.3.0 stored addresses here.
 	delete_option( GOEDE_HOSTING_IMAGES_QUEUE );
 	goede_hosting_images_deactivate();
 }
@@ -131,7 +130,6 @@ add_filter( 'sanitize_file_name', 'goede_hosting_images_upload_name', 20 );
  * Plugin deactivation: no conversions left waiting.
  */
 function goede_hosting_images_deactivate() {
-	wp_unschedule_hook( 'goede_hosting_images_convert_later' );
 	wp_unschedule_hook( 'goede_hosting_images_drain' );
 }
 add_action( 'goede_hosting_deactivate', 'goede_hosting_images_deactivate' );
